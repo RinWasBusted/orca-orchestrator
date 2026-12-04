@@ -1,0 +1,18 @@
+{
+  "name": "orca-orchestrator",
+  "version": "3.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Harness-portable multi-agent SDLC & DAG orchestrator built for the Orca runtime.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RinWasBusted/orca-orchestrator"
+  },
+  "license": "MIT",
+  "scripts": {
+    "check:skills": "node scripts/check-skills.mjs",
+    "check:syntax": "bash -n skills/orchestration/scripts/pipeline-helper.sh scripts/install.sh scripts/link-skills.sh tests/test-pipeline-helper.sh",
+    "test": "bash tests/test-pipeline-helper.sh",
+    "ci": "npm run check:skills && npm run check:syntax && npm test"
+  }
+}

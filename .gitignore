@@ -1,0 +1,21 @@
+# Editor and backup artifacts
+*.bak
+*.bak.*
+*~
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local secrets & overrides
+.env
+.env.*
+!.env.example
+.orca-orchestrator.env
+
+# Runtime logs & pipeline artifacts
+*.log
+.pipeline/
+node_modules/

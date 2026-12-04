@@ -1,0 +1,29 @@
+{
+  "name": "orca-orchestrator",
+  "version": "3.2.0",
+  "description": "Harness-portable multi-agent SDLC & DAG orchestrator built for the Orca runtime: Explore-grounded specs, Blind Red TDD, git-ancestry anti-tamper gates, CoW worktree isolation, and asymmetric multi-CLI routing.",
+  "author": {
+    "name": "Pham Hoang Thai",
+    "url": "https://github.com/RinWasBusted"
+  },
+  "homepage": "https://github.com/RinWasBusted/orca-orchestrator",
+  "repository": "https://github.com/RinWasBusted/orca-orchestrator",
+  "license": "MIT",
+  "keywords": [
+    "ai-agents",
+    "agent-harness",
+    "orchestration",
+    "orca",
+    "sdd",
+    "tdd",
+    "multi-agent",
+    "worktrees",
+    "code-review",
+    "react-native"
+  ],
+  "skills": [
+    "./skills/orchestration",
+    "./skills/pr-review",
+    "./skills/rn-testing"
+  ]
+}
