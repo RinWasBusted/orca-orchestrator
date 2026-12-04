@@ -5,9 +5,9 @@ A full software-engineering harness built on top of **Orca's multi-CLI runtime**
 Most agent orchestrators force a bad trade-off: either lock your workflow inside a single vendor harness (Claude Code-only subagents or Antigravity `/swarm`), or use Orca's built-in `orchestration` skill as a bare CLI wrapper with no SDLC discipline, no spec grounding, and no verification gates.
 **`orca-orchestrator` leverages Orca's cross-agent, worktree-isolated runtime while replacing its minimal default skill with an end-to-end engineering workflow** (`Planner -> Blind Red Tester -> Coder -> Independent Verifier -> Read-Only Auditor`).
 
-![Orca Multi-Agent Orchestrator coordinating parallel CLI workers across isolated Git worktrees through a verified Spec -> Red Test -> Code -> Verify -> Ship pipeline](docs/assets/orca-orchestrator-hero.png)
+![Orca Multi-Agent Orchestrator coordinating Antigravity, Claude, and Codex workers across isolated Git worktrees through a Planner -> Red Tester -> Coder -> Tester -> Reviewer pipeline with human verification gates](docs/assets/orca-orchestrator-hero.png)
 
-*Coordinating heterogeneous AI CLI workers across isolated Git worktrees through a deterministic `SPEC -> RED TEST -> CODE -> VERIFY -> SHIP` harness on top of Orca.*
+*Coordinating heterogeneous AI CLI workers (`Antigravity`, `Claude`, `Codex`) across isolated Git worktrees through a deterministic `PLANNER (Human Gate 1) -> RED TESTER -> CODER -> TESTER -> REVIEWER (Human Verify)` harness on top of Orca.*
 
 ---
 
