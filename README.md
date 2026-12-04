@@ -1,20 +1,115 @@
 # orca-orchestrator
 
-Multi-agent coding without a harness turns one uncertain model into four competing slop generators.
-Throughput without verification is not engineering; if you want agents to move fast in parallel, you have to isolate context, enforce blind testing, and verify every handoff deterministically in code first.
+A full software-engineering harness built on top of **Orca's multi-CLI runtime**.
 
-**`orca-orchestrator` turns Orca into a disciplined engineering team.**
-It coordinates **Planner, Blind Red Tester, Coder, Independent Verifier, and Read-Only Auditor** workers across isolated Git worktrees using Explore-grounded specs, Git-ancestry anti-tamper gates, Copy-on-Write dependency bootstrapping, and asymmetric multi-CLI routing across Antigravity, Claude Code, Codex CLI, Cursor, and OpenCode.
+Most agent orchestrators force a bad trade-off: either lock your workflow inside a single vendor harness (Claude Code-only subagents or Antigravity `/swarm`), or use Orca's built-in `orchestration` skill as a bare CLI wrapper with no SDLC discipline, no spec grounding, and no verification gates.
+**`orca-orchestrator` leverages Orca's cross-agent, worktree-isolated runtime while replacing its minimal default skill with an end-to-end engineering workflow** (`Planner -> Blind Red Tester -> Coder -> Independent Verifier -> Read-Only Auditor`).
 
 ![Orca Multi-Agent Orchestrator coordinating parallel workers inside an isolated child worktree](docs/assets/orca-workflow-preview.png)
 
-*Orca IDE running a multi-agent SDD pipeline in an isolated child worktree with parallel worker dispatches and `.pipeline/` handoff artifacts (private project paths, names, and file trees blurred).*
+*Orca IDE executing an `orca-orchestrator` SDD pipeline inside an isolated child worktree with parallel `codex` worker dispatches and `.pipeline/` handoff artifacts (private project names, paths, and file trees blurred).*
 
 ---
 
-## Install
+## Why Replace Orca's Default `orchestration` Skill (and Avoid Single-Harness Lock-In)?
 
-### Option 1: Interactive / Flag-Driven Installer (Recommended)
+Orca solves the hardest runtime problems: launching heterogeneous coding CLIs (`codex`, `claude`, `antigravity`, `cursor`, `opencode`) in isolated worktrees with reactive `worker_done` wakeups.
+However, **Orca's built-in `orchestration` skill only teaches low-level CLI verbs** (`worker-start`, `send`, `task-create`, `gate-create`, `worker-release`) and leaves every software engineering failure mode unsolved:
+
+### Weaknesses of Orca's Default `orchestration` Skill
+1. **No SDLC Workflow or Role Separation:** It provides raw `worker-start --spec` primitives without a structured engineering lifecycle, role boundaries, or human approval gates (`Gate 1` spec review / `Gate 2` merge sign-off).
+2. **Blind Specs & Double-Reading Token Burn:** Without an Explore-grounded planning contract or adaptive pipeline modes, Coordinators either send vague specs or force Planner and Coder to read the same large files twice.
+3. **Self-Grading Tests & Silent Tampering:** Nothing stops a worker from modifying failing tests to report green, or returning `exit 0` on zero matched test files (**empty-pass failure**).
+4. **Unbootstrapped Child Worktrees:** Orca's `worker-start --worktree new-child` creates a clean Git checkout that lacks untracked `.env*`, `node_modules`, `.venv`, and project-local `.agents/` skills; naively symlinking `node_modules` breaks bundlers like Next.js, Turbopack, and Metro.
+5. **No Asymmetric Model Routing or Quota Fallback:** The default skill gives no multi-vendor role routing strategy and no safe recovery when one CLI provider hits rate limits (`429`) mid-pipeline.
+
+### Why Leverage Orca Instead of Single-Harness Orchestrators?
+Orchestrators built solely around **Claude Code subagents** or **Antigravity `/swarm`** work only inside one app and one vendor's model pool.
+By building on **Orca** with `orca-orchestrator`, **any** Coordinator harness (Antigravity, Claude Code, Codex CLI, Cursor, or OpenCode) can dispatch the best CLI per role across real Git worktrees without vendor lock-in.
+
+| Capability | Single-Harness Orchestrators (Claude-only / Antigravity `/swarm`) | Orca Default `orchestration` Skill | `orca-orchestrator` (This Project) |
+| :--- | :--- | :--- | :--- |
+| **Multi-Vendor Worker Routing (`codex`, `claude`, `antigravity`, `cursor`, `opencode`)** | Locked to host vendor | Supported manually | Role-specialized asymmetric defaults + quota fallback chains |
+| **Coordinator Portability** | Host-specific only | Works with Orca CLI | Portable across Antigravity, Claude Code, Codex, Cursor, OpenCode |
+| **SDLC Topologies & Adaptive Cost Modes** | Varies / ad-hoc | None (raw `worker-start` primitives) | `FULL_SDD`, `FAST_DELIVERY`, `BUILD_AND_VERIFY`, `REFACTOR` + 3 general DAG modes |
+| **Explore-Grounded Specs & Reuse Inventory** | Manual prompting | None | Automated `inventory` + disposable Explore digest (`file:L<start>-L<end>`) |
+| **Test Integrity (`Blind Red TDD` + `anti-tamper`)** | Prompt-only | None | Git-ancestry `anti-tamper` check + `verify-handoff` Line-1 gates |
+| **Anti-Empty-Pass & Screenshot Verification** | Prompt-only | None | Rejects `< 4`-line / zero-evidence outputs and missing UI screenshots |
+| **Child Worktree Hydration (`.env*`, `node_modules`, `.venv`, `.agents`)** | Host-dependent | Manual `--setup` hooks | CoW `cp --reflink=auto` (no symlinks) + clean `.git/info/exclude` |
+
+---
+
+## Core Benefits for Orca Users
+
+- **Drop-In Upgrade Over Orca's Default Skill:** Install once and replace ad-hoc `--spec` prompts with battle-tested workflows, role playbooks, templates, and [pipeline-helper.sh](./skills/orchestration/scripts/pipeline-helper.sh).
+- **Right-Sized Token Cost (~25-55% Savings on Scoped Work):** The **Complexity Gate** blocks multi-agent overhead on 1-2 file tasks, while `FAST_DELIVERY`, `BUILD_AND_VERIFY`, and `REFACTOR` modes skip redundant reads and blind Red steps when unnecessary.
+- **Deterministic Guardrails in Code, Not Just Prompts:** Git ancestry `anti-tamper`, Line-1 status checks, `Anti-Empty-Pass` gates, and CoW worktree dependency hydration run automatically in shell scripts.
+- **Cross-CLI Resilience:** Mix models by role (for example, reasoning model for Critique/Planning, `codex` for Blind Red TDD/Implementation/Review) and fail over cleanly across `*_FALLBACK_CHAIN` tiers when quota runs out without losing the worktree or burning retry counters.
+- **Zero Lock-In for Your Team:** Uses your existing Antigravity + Codex + Claude defaults out of the box, or switches via 1-command presets (`codex-claude`, `claude-only`, `codex-only`, `cursor-mixed`).
+
+---
+
+## Main Workflow
+
+`orca-orchestrator` separates **decision-making**, **test authoring**, **implementation**, **verification**, and **code review** across Orca worker dispatches backed by `.pipeline/<slug>/` artifacts and child Git worktrees:
+
+```mermaid
+flowchart LR
+    Req["User Request"] --> Gate{"Complexity Gate"}
+    Gate -->|"1-2 files / trivial"| Direct["Execute Directly"]
+    Gate -->|"SDD Engineering"| SDD["1. Inventory + Explore + spec.md"]
+    Gate -->|"Research / Audit"| Fan["PARALLEL_FANOUT (Shards -> Critic)"]
+    Gate -->|"Docs / RFC / Infra"| PV["PRODUCE_AND_VERIFY (Executor -> Critic)"]
+    Gate -->|"Multi-stage Deps"| DAG["CUSTOM_DAG (task-create --deps)"]
+
+    SDD --> G1{"Gate 1: Spec & Reuse Digest"}
+    G1 -->|"FULL_SDD"| Red["2. Tester P1: Blind Red (RED_COMMIT)"]
+    G1 -->|"FAST / BUILD_AND_VERIFY / REFACTOR"| Code["3. Coder (Isolated Worktree)"]
+    Red -->|"red-test-baseline.md"| Code
+    Code -->|"changes.md"| Verify["4. Tester P2: Anti-Tamper, E2E & Vision"]
+    Verify -->|"FAIL (Max 2)"| Code
+    Verify -->|"PASS"| Rev["5. Reviewer: Read-Only 4-Pillar Audit"]
+    Rev -->|"NEEDS WORK / BLOCK (Max 2)"| Code
+    Rev -->|"SHIP"| Gate2{"Gate 2: PR / MR & Human Sign-Off"}
+    Gate2 -.->|"Defect Reported"| Code
+```
+
+### Step-by-Step Software Delivery Loop (`SDD_ENGINEERING`)
+
+1. **Complexity Gate & Mode Selection:**
+   If a task touches 1-2 files cleanly, execute directly instead of paying a 4x-15x orchestration overhead.
+   Otherwise, `"$HELPER" init <slug>` initializes `${MAIN_ROOT}/.pipeline/<slug>/` and configures `.git/info/exclude`.
+2. **Explore-Grounded Spec & Gate 1:**
+   Coordinator runs `"$HELPER" inventory` to surface repo rules (`AGENTS.md`, `CLAUDE.md`), reusable components/services, and project-local `verify-*` skills, uses a disposable read-only subagent to capture `file:L<start>-L<end>` invariants, drafts `spec.md` (and `adr-draft.md` if architectural), and pauses at **Gate 1** with a 5-Point Review Digest.
+3. **Blind Red Test Authoring (`FULL_SDD` Only):**
+   **Tester Phase 1** reads ONLY `spec.md`, ADRs, and typed interfaces/schemas (never `src/`/`app/` bodies), writes spec-first tests enforcing Single-Fault Isolation, confirms genuine RED failures, and commits `RED_COMMIT` in a fresh Orca `--worktree new-child`.
+4. **Reuse-First Implementation (`Coder`):**
+   **Coder** resolves `.env*`, `node_modules`, `.venv`, and `.agents` cleanly via `"$HELPER" resolve` (CoW copies, zero symlinks), implements vertical slices reusing existing components, turns Phase 1 tests Green without touching them, runs scoped checks (`"$HELPER" run-checks`), and writes `changes.md`.
+5. **Independent Verification, `anti-tamper` & Visual QA (`Tester Phase 2`):**
+   **Tester Phase 2** runs `"$HELPER" verify-handoff <slug> anti-tamper` to prove Coder never modified Phase 1 tests, executes project `verify-*` skills or Playwright/Maestro E2E, captures multi-viewport screenshots when `UI_IMPACT: true`, and writes `test-results.md` (`STATUS: PASS | FAIL`).
+6. **Strictly Read-Only 4-Pillar Audit (`Reviewer`) & Smart Fix Loop:**
+   **Reviewer** audits `git diff <BASE_BRANCH>...HEAD` across Spec/Entrypoint Parity, Test Integrity (inspecting `TEST_COMMIT` statically if present), Security/Performance, and Type/ADR Compliance, emitting `review.md` (`VERDICT: SHIP | NEEDS WORK | BLOCK`).
+   Failures enter a **capped 2-round Fix Loop** with `RETEST_E2E_REQUIRED` short-circuiting so minor fixes skip redundant full E2E runs.
+7. **Gate 2 Sign-Off (No Direct Coordinator Edits):**
+   Coordinator synthesizes `pr-body.md` and presents diff + screenshots.
+   Even if the user catches a defect at Gate 2, Coordinator routes the fix back through `Coder -> Tester/Reviewer` inside the worktree before releasing workers and opening the PR/MR.
+
+### Role Handoff Contract (`.pipeline/<slug>/`)
+
+| Stage / Role | Playbook | Isolation Boundary | Artifact & Line-1 Gate |
+| :--- | :--- | :--- | :--- |
+| **Coordinator / Planner** | [sdd-engineering.md](./skills/orchestration/workflows/sdd-engineering.md) | Never edits deliverable code directly; grounds specs via read-only exploration | `spec.md` + `adr-draft.md` (checked at Gate 1) |
+| **Tester (Phase 1 Red)** | [tester.md](./skills/orchestration/roles/tester.md) | Blind to `src/`/`app/` bodies; reads only `spec.md`, contracts, and ADRs | `red-test-baseline.md` (`STATUS: RED_VERIFIED`) |
+| **Coder** | [coder.md](./skills/orchestration/roles/coder.md) | Slice-by-slice in child worktree; forbidden from altering Phase 1 tests | `changes.md` (`STATUS: IMPLEMENTED`) |
+| **Tester (Phase 2 Verify)** | [tester.md](./skills/orchestration/roles/tester.md) | Runs `anti-tamper`, scoped checks, `verify-*` skills, E2E, and image audit | `test-results.md` (`STATUS: PASS\|FAIL`) + `screenshots/*.png` |
+| **Reviewer** | [reviewer.md](./skills/orchestration/roles/reviewer.md) | Strictly read-only 4-pillar audit; skips redundant full test re-runs on `PASS` | `review.md` (`VERDICT: SHIP\|NEEDS WORK\|BLOCK`) |
+| **Executor / Critic** | [executor.md](./skills/orchestration/roles/executor.md), [critic.md](./skills/orchestration/roles/critic.md) | Disjoint `WRITE_SCOPE` shards + primary-source spot-checking | `outputs/<id>.md` (`STATUS: DONE`) + `review.md` (`VERDICT: APPROVED`) |
+
+---
+
+## Install (30-Second Setup)
+
+### Option 1: Flag-Driven Installer (Recommended)
 
 ```bash
 git clone https://github.com/RinWasBusted/orca-orchestrator.git
@@ -22,13 +117,13 @@ cd orca-orchestrator
 ./scripts/install.sh --target auto
 ```
 
-Useful installer flags:
+Common setup options:
 
 ```bash
 # Non-Antigravity setup (Claude reasoning + Codex coding/testing)
 ./scripts/install.sh --target claude,codex --preset codex-claude
 
-# Symlink skills so `git pull` updates installed harnesses immediately
+# Symlink skills so `git pull` updates all installed harnesses immediately
 ./scripts/install.sh --target all --symlink
 
 # Install only the core orchestration skill (skip pr-review and rn-testing)
@@ -37,7 +132,7 @@ Useful installer flags:
 
 ### Option 2: Agent-Native Setup (`INSTALL.md`)
 
-Point any coding agent at [INSTALL.md](./INSTALL.md):
+Give [INSTALL.md](./INSTALL.md) to any coding agent running inside your repo:
 
 ```md
 Install and configure orca-orchestrator using the instructions in INSTALL.md.
@@ -64,7 +159,7 @@ claude plugin install orca-orchestrator@rinwasbusted
 
 </details>
 
-Verify your runtime, Orca binary, agent CLIs, and companion skills anytime with:
+Verify your Orca binary (`orca` or `orca-ide`), Git version, configured worker CLIs, and companion skills anytime with:
 
 ```bash
 ./skills/orchestration/scripts/pipeline-helper.sh doctor
@@ -72,21 +167,9 @@ Verify your runtime, Orca binary, agent CLIs, and companion skills anytime with:
 
 ---
 
-## Get Started
+## Usage & Adaptive Workflows
 
-Two steps:
-
-1. Keep the built-in **Antigravity + Codex + Claude** defaults, or switch to another preset with `./scripts/install.sh --preset <name>`.
-2. Invoke `orchestration` whenever a task justifies multi-agent coordination (or ask Orca to run a feature, audit, refactor, or task DAG).
-
-That is it.
-The Coordinator evaluates the **Complexity Gate** first (handling trivial 1-2 file edits directly), picks the lightest workflow that fits the risk profile, and supervises workers through Gate 1 (spec approval) and Gate 2 (final merge sign-off).
-
----
-
-## Usage
-
-Describe the engineering outcome you want; `orchestration` classifies the request, resolves paths and profiles dynamically, and dispatches the right sequence of workers.
+Invoke `orchestration` at the start of any non-trivial task; it classifies the work and loads only the matching workflow playbook:
 
 ```text
 Full SDD feature:     Use orchestration in FULL_SDD mode to add workspace quota limits with unit, integration, and Playwright E2E tests.
@@ -97,7 +180,7 @@ Multi-stage pipeline: Use orchestration in CUSTOM_DAG mode to extract API schema
 ```
 
 <details>
-<summary><strong>The 4 workflows and 4 adaptive SDD modes</strong></summary>
+<summary><strong>All 4 workflows and 4 adaptive SDD modes</strong></summary>
 
 ### Workflow Router
 
@@ -118,40 +201,6 @@ Multi-stage pipeline: Use orchestration in CUSTOM_DAG mode to extract API schema
 | **`REFACTOR`** | Structural refactoring while preserving external contracts and behavior | `skip` | `Explore -> Spec + Gate 1 -> Coder -> (Tester P2 if UI) -> Reviewer -> Gate 2` | **~40-50% fewer tokens** (fast path on non-UI) |
 
 </details>
-
----
-
-## Pipeline Topology & Roles
-
-```mermaid
-flowchart LR
-    Req["User Request"] --> Gate{"Complexity Gate"}
-    Gate -->|"1-2 files / trivial"| Direct["Execute Directly"]
-    Gate -->|"SDD Engineering"| SDD["Explore + spec.md -> Gate 1"]
-    Gate -->|"Research / Audit"| Fan["PARALLEL_FANOUT (Shards -> Critic)"]
-    Gate -->|"Docs / RFC / Infra"| PV["PRODUCE_AND_VERIFY (Executor -> Critic)"]
-    Gate -->|"Multi-stage Deps"| DAG["CUSTOM_DAG (task-create --deps)"]
-
-    SDD -->|"FULL_SDD"| Red["Tester P1: Blind Red (RED_COMMIT)"]
-    SDD -->|"FAST / BUILD_AND_VERIFY / REFACTOR"| Code["Coder (Child Worktree)"]
-    Red -->|"red-test-baseline.md"| Code
-    Code -->|"changes.md"| Verify["Tester P2: Verify, E2E & anti-tamper"]
-    Verify -->|"FAIL (Max 2)"| Code
-    Verify -->|"PASS"| Rev["Reviewer: 4-Pillar Read-Only Audit"]
-    Rev -->|"NEEDS WORK / BLOCK (Max 2)"| Code
-    Rev -->|"SHIP"| Gate2["Gate 2: PR / MR & Human Sign-Off"]
-```
-
-Every worker reads and writes structured handoff artifacts inside `${MAIN_ROOT}/.pipeline/<slug>/` instead of dumping multi-thousand-line transcripts into chat:
-
-| Role | Playbook | Isolation Boundary | Deliverable & Line-1 Gate |
-| :--- | :--- | :--- | :--- |
-| **Coordinator / Planner** | [sdd-engineering.md](./skills/orchestration/workflows/sdd-engineering.md) | Never edits deliverable code directly; grounds specs via disposable read-only subagent | `spec.md` + `adr-draft.md` (verified at Gate 1) |
-| **Tester (Phase 1 Red)** | [tester.md](./skills/orchestration/roles/tester.md) | Blind to `src/`/`app/` implementation bodies; reads only `spec.md`, contracts, and ADRs | `red-test-baseline.md` (`STATUS: RED_VERIFIED`) |
-| **Coder** | [coder.md](./skills/orchestration/roles/coder.md) | Works slice-by-slice in child worktree; forbidden from editing Phase 1 tests | `changes.md` (`STATUS: IMPLEMENTED`) |
-| **Tester (Phase 2 Verify)** | [tester.md](./skills/orchestration/roles/tester.md) | Runs `anti-tamper`, scoped checks, `verify-*` skills, Playwright/Maestro E2E, and vision audit | `test-results.md` (`STATUS: PASS\|FAIL`) + `screenshots/*.png` |
-| **Reviewer** | [reviewer.md](./skills/orchestration/roles/reviewer.md) | Strictly read-only 4-pillar audit; never re-runs passing test suites unnecessarily | `review.md` (`VERDICT: SHIP\|NEEDS WORK\|BLOCK`) |
-| **Executor / Critic** | [executor.md](./skills/orchestration/roles/executor.md), [critic.md](./skills/orchestration/roles/critic.md) | Disjoint `WRITE_SCOPE` shards + primary-source spot-checking | `outputs/<id>.md` (`STATUS: DONE`) + `review.md` (`VERDICT: APPROVED`) |
 
 ---
 
@@ -177,16 +226,16 @@ Instead of relying on polite prompt reminders alone, core engineering rules are 
 
 </details>
 
-Deep dive into every subsystem: [docs/architecture.md](./docs/architecture.md).
+Read the full engineering breakdown in [docs/architecture.md](./docs/architecture.md).
 
 ---
 
 ## Make It Yours (Multi-Harness & Model Profiles)
 
 Every frontier CLI and model has different strengths.
-Out of the box, [config/profiles.env](./skills/orchestration/config/profiles.env) uses the default **Antigravity + Codex + Claude** asymmetric profile (`codex` for SDD implementation, blind testing, and review; `antigravity` `gemini-4-hydrogen` / `claude-sonnet-5-5` for critique and general fan-out shards; automated cross-vendor quota fallback).
+Out of the box, [config/profiles.env](./skills/orchestration/config/profiles.env) uses an asymmetric **Antigravity + Codex + Claude** routing profile (`codex` for SDD implementation, blind testing, and review; `antigravity` `gemini-4-hydrogen` / `claude-sonnet-5-5` for critique and general fan-out shards; automated cross-vendor quota fallback).
 
-To switch to another CLI mix without touching a single prompt file, apply a preset from [config/presets/](./skills/orchestration/config/presets/codex-claude.env) or write your own override:
+Any Orca user can switch CLI mixes via [config/presets/](./skills/orchestration/config/presets/codex-claude.env) or write local overrides without editing skill files:
 
 | Preset | Coordinator / Critic | SDD Coder | Tester (P1 / P2) | Reviewer | Install Command |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -203,7 +252,7 @@ Configuration resolves in strict precedence order:
 4. User global `${XDG_CONFIG_HOME:-$HOME/.config}/orca-orchestrator/profiles.env`
 5. Built-in [skills/orchestration/config/profiles.env](./skills/orchestration/config/profiles.env)
 
-See [docs/harness-adapters.md](./docs/harness-adapters.md) and [harness-compatibility.md](./skills/orchestration/references/harness-compatibility.md) for tool mappings across **Antigravity**, **Claude Code**, **Codex CLI**, **Cursor**, and **OpenCode**, as well as Linux `orca` vs. GNOME screen-reader protection.
+See [docs/harness-adapters.md](./docs/harness-adapters.md) and [harness-compatibility.md](./skills/orchestration/references/harness-compatibility.md) for capability mappings across **Antigravity**, **Claude Code**, **Codex CLI**, **Cursor**, and **OpenCode**, plus Linux `orca` vs. GNOME screen-reader protection.
 
 ---
 
