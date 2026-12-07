@@ -8,9 +8,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKILLS_SRC="${REPO_ROOT}/skills"
 
 TARGET="auto"
+PACKS="all"
 LOCAL_MODE=0
 SYMLINK_MODE=0
-INCLUDE_COMPANIONS=1
+ORCHESTRATION_ONLY=0
 DRY_RUN=0
 
 usage() {
@@ -20,9 +21,13 @@ Usage: ./scripts/install.sh [options]
 Options:
   --target <list>        Comma-separated targets: auto, universal, claude, codex, antigravity, cursor, all
                          (default: auto - installs to universal ~/.agents/skills plus detected agents)
+  --packs <list>         Comma-separated modular packs: all, core, engineering, ui (default: all)
+                           core:        orchestration, setup
+                           engineering: adr, ship, pr-review
+                           ui:          ui-verify, rn-testing
   --local                Install into the current working directory instead of \$HOME
   --symlink              Symlink skill folders instead of copying (great for git pull updates)
-  --orchestration-only   Install only the core 'orchestration' skill (skip setup, adr, ui-verify, ship, pr-review, rn-testing)
+  --orchestration-only   Install only the core 'orchestration' skill (skip setup and all sibling packs)
   --dry-run              Show what would be installed without writing files
   -h, --help             Show this help message
 EOF
@@ -38,6 +43,14 @@ while [[ $# -gt 0 ]]; do
       TARGET="${1#--target=}"
       shift
       ;;
+    --packs)
+      PACKS="${2:?Missing argument for --packs}"
+      shift 2
+      ;;
+    --packs=*)
+      PACKS="${1#--packs=}"
+      shift
+      ;;
     --local)
       LOCAL_MODE=1
       shift
@@ -47,7 +60,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --orchestration-only)
-      INCLUDE_COMPANIONS=0
+      ORCHESTRATION_ONLY=1
       shift
       ;;
     --dry-run)
@@ -147,17 +160,63 @@ install_skill() {
   fi
 }
 
-SKILLS_TO_INSTALL=("orchestration")
-if (( INCLUDE_COMPANIONS == 1 )); then
-  SKILLS_TO_INSTALL+=("setup" "adr" "ui-verify" "ship" "pr-review" "rn-testing")
-fi
+resolve_pack_skills() {
+  if (( ORCHESTRATION_ONLY == 1 )); then
+    printf "%s\n" "orchestration"
+    return 0
+  fi
 
+  local -a requested=()
+  if [[ "$PACKS" == "all" ]]; then
+    requested=(core engineering ui)
+  else
+    IFS=',' read -ra requested <<< "$PACKS"
+  fi
+
+  local -a resolved=()
+  local pack skill seen existing
+  for pack in "${requested[@]}"; do
+    [[ -n "$pack" ]] || continue
+    local -a pack_skills=()
+    case "$pack" in
+      core)        pack_skills=(orchestration setup) ;;
+      engineering) pack_skills=(adr ship pr-review) ;;
+      ui)          pack_skills=(ui-verify rn-testing) ;;
+      *)
+        echo "[ERROR] Unsupported pack: '${pack}' (valid: all, core, engineering, ui)" >&2
+        exit 1
+        ;;
+    esac
+    for skill in "${pack_skills[@]}"; do
+      seen=0
+      for existing in "${resolved[@]:-}"; do
+        [[ "$existing" == "$skill" ]] && { seen=1; break; }
+      done
+      (( seen == 0 )) && resolved+=("$skill")
+    done
+  done
+
+  if (( ${#resolved[@]} == 0 )); then
+    echo "[ERROR] No skills resolved from --packs '${PACKS}'" >&2
+    exit 1
+  fi
+
+  printf "%s\n" "${resolved[@]}"
+}
+
+SKILLS_TO_INSTALL=()
+PACK_SKILLS_RAW="$(resolve_pack_skills)"
+while IFS= read -r skill_name; do
+  [[ -n "$skill_name" ]] && SKILLS_TO_INSTALL+=("$skill_name")
+done <<< "$PACK_SKILLS_RAW"
+
+DEST_DIRS_RAW="$(resolve_dest_dirs)"
 while IFS= read -r dest_dir; do
   [[ -n "$dest_dir" ]] || continue
   for skill in "${SKILLS_TO_INSTALL[@]}"; do
     install_skill "${SKILLS_SRC}/${skill}" "$dest_dir"
   done
-done < <(resolve_dest_dirs)
+done <<< "$DEST_DIRS_RAW"
 
 if (( DRY_RUN == 0 )); then
   echo ""

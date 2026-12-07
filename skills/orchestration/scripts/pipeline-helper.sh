@@ -20,13 +20,25 @@ expand_tilde() {
   fi
 }
 
-# Portable JSON query helper using node -> python3 -> jq fallback.
+# Portable JSON query helper using node -> python3 fallback (ORCA_JSON_RUNTIME=node|python3 overrides for testing).
 # Passes CONFIG_FILE as argv[1] and an expression/mode as argv[2..].
 run_json_helper() {
   local mode="$1"
   shift
-  if command -v node >/dev/null 2>&1; then
-    node - "$CONFIG_FILE" "$mode" "$@" <<'NODE_EOF'
+  local prefer="${ORCA_JSON_RUNTIME:-auto}"
+  local use_rt=""
+  if [[ "$prefer" == "node" ]] && command -v node >/dev/null 2>&1; then
+    use_rt="node"
+  elif [[ "$prefer" == "python3" ]] && command -v python3 >/dev/null 2>&1; then
+    use_rt="python3"
+  elif command -v node >/dev/null 2>&1; then
+    use_rt="node"
+  elif command -v python3 >/dev/null 2>&1; then
+    use_rt="python3"
+  fi
+
+  if [[ "$use_rt" == "node" ]]; then
+    ORCA_HELPER_SKILL_DIR="$SKILL_DIR" node - "$CONFIG_FILE" "$mode" "$@" <<'NODE_EOF'
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -34,6 +46,9 @@ const path = require("path");
 const cfgPath = process.argv[2];
 const mode = process.argv[3];
 const args = process.argv.slice(4);
+const skillDir = process.env.ORCA_HELPER_SKILL_DIR || "";
+const siblingSkillsRoot = skillDir ? path.dirname(skillDir) : "";
+const cfgDir = path.dirname(cfgPath);
 
 const expand = (p) => {
   if (typeof p !== "string") return "";
@@ -65,6 +80,231 @@ const getPath = (obj, dotPath, fallback = "") => {
     }
   }
   return cur;
+};
+
+const DEFAULT_SKILL_ROOTS = [
+  "~/.gemini/config/skills",
+  "~/.agents/skills",
+  "~/.claude/skills",
+  "~/.codex/skills",
+  "~/.cursor/skills",
+];
+
+const DEFAULT_PLUGIN_ROOTS = [
+  { path: "~/.gemini/config/plugins", maxDepth: 4, reverseSort: false },
+  { path: "~/.claude/plugins/cache", maxDepth: 6, reverseSort: true },
+  { path: "~/.codex/plugins", maxDepth: 4, reverseSort: false },
+  { path: "~/.agents/plugins", maxDepth: 4, reverseSort: false },
+  { path: "~/.cursor/plugins", maxDepth: 4, reverseSort: false },
+];
+
+const DEFAULT_CAP_CANDIDATES = {
+  setup: ["setup", "orchestration-setup"],
+  adr: ["adr"],
+  ui_web: ["ui-verify", "webapp-testing"],
+  ui_mobile: ["rn-testing", "mobile-verify"],
+  ship: ["ship"],
+  code_review: ["pr-review", "code-review-and-quality"],
+  e2e_web: ["playwright-best-practices", "webapp-testing"],
+};
+
+const KNOWN_CAP_KEYS = ["setup", "adr", "ui_web", "ui_mobile", "ship", "code_review", "e2e_web"];
+
+const safeReaddir = (dir) => {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+};
+
+const isDirOrDirLink = (dirPath, entry) => {
+  if (entry.isDirectory()) return true;
+  if (entry.isSymbolicLink()) {
+    try {
+      return fs.statSync(path.join(dirPath, entry.name)).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+  return false;
+};
+
+const scanSkillDir = (rootDir, maxDepth, reverseSort, indexMap) => {
+  if (!rootDir || !fs.existsSync(rootDir)) return;
+  const walk = (dir, depth) => {
+    if (depth > maxDepth) return;
+    const entries = safeReaddir(dir).sort((a, b) =>
+      reverseSort ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name)
+    );
+    for (const ent of entries) {
+      if (ent.name === ".git" || ent.name === "node_modules" || ent.name === ".pipeline") continue;
+      const full = path.join(dir, ent.name);
+      if (ent.name === "SKILL.md" && !isDirOrDirLink(dir, ent)) {
+        const sname = path.basename(dir);
+        if (sname && !indexMap.has(sname)) {
+          indexMap.set(sname, full);
+        }
+      } else if (depth < maxDepth && isDirOrDirLink(dir, ent)) {
+        walk(full, depth + 1);
+      }
+    }
+  };
+  walk(rootDir, 0);
+};
+
+let cachedSkillIndex = null;
+const buildSkillIndex = () => {
+  if (cachedSkillIndex) return cachedSkillIndex;
+  const index = new Map();
+  if (siblingSkillsRoot) {
+    scanSkillDir(siblingSkillsRoot, 2, false, index);
+  }
+  const roots = getPath(cfg, "skill_search_roots", DEFAULT_SKILL_ROOTS);
+  if (Array.isArray(roots)) {
+    for (const r of roots) {
+      scanSkillDir(expand(r), 3, false, index);
+    }
+  }
+  for (const pr of DEFAULT_PLUGIN_ROOTS) {
+    scanSkillDir(expand(pr.path), pr.maxDepth, pr.reverseSort, index);
+  }
+  cachedSkillIndex = index;
+  return index;
+};
+
+const findFirstSkill = (candidates) => {
+  const idx = buildSkillIndex();
+  for (const c of candidates) {
+    if (c && idx.has(c)) return idx.get(c);
+  }
+  return "";
+};
+
+const looksLikePath = (val) =>
+  val.includes("/") || val.includes("\\") || val.startsWith("~") || val.startsWith(".");
+
+const resolveCapability = (capName) => {
+  const capsObj = cfg && typeof cfg.capabilities === "object" && cfg.capabilities !== null ? cfg.capabilities : {};
+  const hasKey = Object.prototype.hasOwnProperty.call(capsObj, capName);
+  const raw = hasKey ? capsObj[capName] : undefined;
+  const defaults = DEFAULT_CAP_CANDIDATES[capName] || [capName];
+
+  if (hasKey && (raw === null || raw === false || raw === "disabled" || raw === "none")) {
+    return { path: "", source: "disabled", configured: "" };
+  }
+
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const val = raw.trim();
+    if (val === "auto") {
+      const found = findFirstSkill(defaults);
+      return { path: found, source: found ? "auto" : "missing", configured: "auto" };
+    }
+    if (val.startsWith("skill:") || !looksLikePath(val)) {
+      const sname = val.startsWith("skill:") ? val.slice(6).trim() : val;
+      const found = findFirstSkill([sname]);
+      return { path: found, source: found ? "skill-name" : "missing", configured: val };
+    }
+    const expanded = expand(val);
+    if (expanded && fs.existsSync(expanded)) {
+      return { path: expanded, source: "configured", configured: expanded };
+    }
+    const inferred =
+      path.basename(expanded) === "SKILL.md"
+        ? path.basename(path.dirname(expanded))
+        : path.basename(expanded);
+    const found = findFirstSkill([inferred, ...defaults]);
+    if (found) {
+      return { path: found, source: "stale-fallback", configured: expanded };
+    }
+    return { path: "", source: "missing", configured: expanded };
+  }
+
+  const found = findFirstSkill(defaults);
+  return { path: found, source: found ? "discovered" : "missing", configured: "" };
+};
+
+const parseWorkflowMeta = (filePath, sourceLabel) => {
+  let raw = "";
+  try {
+    raw = fs.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+  const stem = path.basename(filePath, ".md");
+  let modeVal = stem.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+  let wsDefault = "current";
+  let summary = "";
+
+  const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (fm) {
+    const block = fm[1];
+    const mMode = block.match(/^mode:\s*(.+)$/m);
+    const mWs = block.match(/^workspace_default:\s*(.+)$/m);
+    const mSum = block.match(/^summary:\s*(.+)$/m);
+    if (mMode) modeVal = mMode[1].trim().replace(/^["']|["']$/g, "");
+    if (mWs) wsDefault = mWs[1].trim().replace(/^["']|["']$/g, "");
+    if (mSum) summary = mSum[1].trim().replace(/^["']|["']$/g, "");
+  }
+  if (!summary) {
+    const heading = raw.match(/^#\s+(.+)$/m);
+    summary = heading ? heading[1].trim() : stem;
+  }
+  return { mode: modeVal, source: sourceLabel, workspace_default: wsDefault, summary, path: filePath };
+};
+
+const collectWorkflows = () => {
+  const byMode = new Map();
+  const packDirs = [];
+
+  if (skillDir) {
+    const builtinDir = path.join(skillDir, "workflows");
+    if (fs.existsSync(builtinDir)) {
+      for (const ent of safeReaddir(builtinDir).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (!ent.name.endsWith(".md")) continue;
+        const meta = parseWorkflowMeta(path.join(builtinDir, ent.name), "builtin");
+        if (meta) byMode.set(meta.mode, meta);
+      }
+    }
+  }
+
+  const cfgPacks = getPath(cfg, "workflow_packs", []);
+  const candidatePackDirs = [];
+  if (Array.isArray(cfgPacks)) {
+    for (const p of cfgPacks) {
+      const exp = expand(p);
+      if (exp && fs.existsSync(exp) && fs.statSync(exp).isDirectory()) {
+        candidatePackDirs.push({ dir: exp, label: path.basename(exp) || "pack" });
+      }
+    }
+  }
+  const userDropIn = path.join(cfgDir, "workflows");
+  if (fs.existsSync(userDropIn) && fs.statSync(userDropIn).isDirectory()) {
+    candidatePackDirs.push({ dir: userDropIn, label: "user-workflows" });
+  }
+
+  const seenDirs = new Set();
+  for (const item of candidatePackDirs) {
+    const real = path.resolve(item.dir);
+    if (seenDirs.has(real)) continue;
+    seenDirs.add(real);
+    packDirs.push(real);
+
+    const subWf = path.join(real, "workflows");
+    const scanDirs = fs.existsSync(subWf) && fs.statSync(subWf).isDirectory() ? [subWf, real] : [real];
+    for (const sd of scanDirs) {
+      for (const ent of safeReaddir(sd).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (!ent.name.endsWith(".md")) continue;
+        if (ent.name === "README.md" || ent.name === "SKILL.md") continue;
+        const full = path.join(sd, ent.name);
+        if (isDirOrDirLink(sd, ent)) continue;
+        const meta = parseWorkflowMeta(full, item.label);
+        if (meta) byMode.set(meta.mode, meta);
+      }
+    }
+  }
+
+  return { workflows: Array.from(byMode.values()), packDirs };
 };
 
 if (mode === "exists") {
@@ -102,39 +342,59 @@ if (mode === "role-chain") {
 }
 
 if (mode === "capability") {
-  const capName = args[0];
-  const raw = getPath(cfg, `capabilities.${capName}`, "");
-  const resolved = expand(raw);
-  if (resolved && fs.existsSync(resolved)) {
-    process.stdout.write(resolved);
+  const res = resolveCapability(args[0]);
+  if (res.path) {
+    process.stdout.write(res.path);
     process.exit(0);
   }
-  const roots = getPath(cfg, "skill_search_roots", [
-    "~/.gemini/config/skills",
-    "~/.agents/skills",
-    "~/.claude/skills",
-    "~/.codex/skills",
-  ]);
-  const candidates = {
-    setup: ["setup", "orchestration-setup"],
-    adr: ["adr"],
-    ui_web: ["ui-verify", "webapp-testing"],
-    ui_mobile: ["rn-testing", "mobile-verify"],
-    ship: ["ship"],
-    code_review: ["pr-review", "code-review-and-quality"],
-    e2e_web: ["playwright-best-practices", "webapp-testing"],
-  }[capName] || [capName];
-  for (const r of roots) {
-    const base = expand(r);
-    for (const c of candidates) {
-      const cand = path.join(base, c, "SKILL.md");
-      if (fs.existsSync(cand)) {
-        process.stdout.write(cand);
-        process.exit(0);
-      }
+  process.exit(1);
+}
+
+if (mode === "discover") {
+  const jsonOut = args.includes("--json");
+  const idx = buildSkillIndex();
+  const skillsObj = Object.fromEntries(Array.from(idx.entries()).sort((a, b) => a[0].localeCompare(b[0])));
+  const capsObj = {};
+  const extraCapKeys =
+    cfg && cfg.capabilities && typeof cfg.capabilities === "object"
+      ? Object.keys(cfg.capabilities).filter((k) => !KNOWN_CAP_KEYS.includes(k))
+      : [];
+  for (const k of [...KNOWN_CAP_KEYS, ...extraCapKeys]) {
+    capsObj[k] = resolveCapability(k);
+  }
+  const { workflows, packDirs } = collectWorkflows();
+  if (jsonOut) {
+    process.stdout.write(
+      JSON.stringify({ skills: skillsObj, capabilities: capsObj, workflow_packs: packDirs, workflows }, null, 2) + "\n"
+    );
+  } else {
+    process.stdout.write("=== DISCOVERED SKILLS ===\n");
+    for (const [k, v] of Object.entries(skillsObj)) {
+      process.stdout.write(`SKILL:${k}=${v}\n`);
+    }
+    process.stdout.write("=== RESOLVED CAPABILITIES ===\n");
+    for (const [k, v] of Object.entries(capsObj)) {
+      process.stdout.write(`CAP:${k}=${v.path || "MISSING"} (${v.source})\n`);
+    }
+    process.stdout.write("=== WORKFLOW PACKS ===\n");
+    for (const wf of workflows) {
+      process.stdout.write(`WORKFLOW:${wf.mode}|${wf.source}|${wf.workspace_default}|${wf.path}\n`);
     }
   }
-  process.exit(1);
+  process.exit(0);
+}
+
+if (mode === "list-workflows") {
+  const jsonOut = args.includes("--json");
+  const { workflows } = collectWorkflows();
+  if (jsonOut) {
+    process.stdout.write(JSON.stringify(workflows, null, 2) + "\n");
+  } else {
+    for (const wf of workflows) {
+      process.stdout.write(`${wf.mode}\t${wf.source}\t${wf.workspace_default}\t${wf.summary}\t${wf.path}\n`);
+    }
+  }
+  process.exit(0);
 }
 
 if (mode === "dump-flat") {
@@ -176,16 +436,22 @@ if (mode === "dump-flat") {
     out[`${envPrefix}_FALLBACK`] = fb.join(",");
   }
 
-  const caps = getPath(cfg, "capabilities", {});
-  for (const k of ["setup", "adr", "ui_web", "ui_mobile", "ship", "code_review", "e2e_web"]) {
-    const p = expand(caps[k] || "");
-    out[`CAP_${k.toUpperCase()}`] = p && fs.existsSync(p) ? p : "";
+  for (const k of KNOWN_CAP_KEYS) {
+    const res = resolveCapability(k);
+    out[`CAP_${k.toUpperCase()}`] = res.path || "";
   }
 
   const overlays = getPath(cfg, "policy_overlays", []);
   out.POLICY_OVERLAYS = Array.isArray(overlays)
     ? overlays.map(expand).filter((p) => p && fs.existsSync(p)).join(",")
     : "";
+
+  const { workflows, packDirs } = collectWorkflows();
+  out.WORKFLOW_PACKS = packDirs.join(",");
+  out.EXTRA_WORKFLOWS = workflows
+    .filter((w) => w.source !== "builtin")
+    .map((w) => `${w.mode}=${w.path}`)
+    .join(",");
 
   for (const [k, v] of Object.entries(out)) {
     process.stdout.write(`${k}\t${v}\n`);
@@ -207,24 +473,33 @@ if (mode === "repo-override") {
 if (mode === "doctor-data") {
   const profiles = getPath(cfg, "profiles", {});
   for (const [pname, p] of Object.entries(profiles)) {
-    process.stdout.write(`PROFILE\t${pname}\t${p.agent || ""}\n`);
+    process.stdout.write(`PROFILE\t${pname}\t${p.agent || ""}\t\t\n`);
   }
   const caps = getPath(cfg, "capabilities", {});
-  for (const [cname, cpath] of Object.entries(caps)) {
-    if (cpath) {
-      process.stdout.write(`CAP\t${cname}\t${expand(cpath)}\n`);
+  for (const cname of Object.keys(caps)) {
+    const res = resolveCapability(cname);
+    if (res.source === "disabled") continue;
+    process.stdout.write(`CAP\t${cname}\t${res.source}\t${res.path || ""}\t${res.configured || ""}\n`);
+  }
+  const { workflows } = collectWorkflows();
+  for (const wf of workflows) {
+    if (wf.source !== "builtin") {
+      process.stdout.write(`WORKFLOW\t${wf.mode}\t${wf.source}\t${wf.path}\t\n`);
     }
   }
   process.exit(0);
 }
 NODE_EOF
-  elif command -v python3 >/dev/null 2>&1; then
-    python3 - "$CONFIG_FILE" "$mode" "$@" <<'PY_EOF'
-import json, os, sys
+  elif [[ "$use_rt" == "python3" ]]; then
+    ORCA_HELPER_SKILL_DIR="$SKILL_DIR" python3 - "$CONFIG_FILE" "$mode" "$@" <<'PY_EOF'
+import json, os, re, sys
 
 cfg_path = sys.argv[1]
 mode = sys.argv[2]
 args = sys.argv[3:]
+skill_dir = os.environ.get("ORCA_HELPER_SKILL_DIR", "")
+sibling_skills_root = os.path.dirname(skill_dir) if skill_dir else ""
+cfg_dir = os.path.dirname(cfg_path)
 
 def expand(p):
     return os.path.expanduser(p) if isinstance(p, str) and p else ""
@@ -249,6 +524,193 @@ def get_path(obj, dot, default=""):
         else:
             return default
     return cur
+
+DEFAULT_SKILL_ROOTS = [
+    "~/.gemini/config/skills",
+    "~/.agents/skills",
+    "~/.claude/skills",
+    "~/.codex/skills",
+    "~/.cursor/skills",
+]
+
+DEFAULT_PLUGIN_ROOTS = [
+    ("~/.gemini/config/plugins", 4, False),
+    ("~/.claude/plugins/cache", 6, True),
+    ("~/.codex/plugins", 4, False),
+    ("~/.agents/plugins", 4, False),
+    ("~/.cursor/plugins", 4, False),
+]
+
+DEFAULT_CAP_CANDIDATES = {
+    "setup": ["setup", "orchestration-setup"],
+    "adr": ["adr"],
+    "ui_web": ["ui-verify", "webapp-testing"],
+    "ui_mobile": ["rn-testing", "mobile-verify"],
+    "ship": ["ship"],
+    "code_review": ["pr-review", "code-review-and-quality"],
+    "e2e_web": ["playwright-best-practices", "webapp-testing"],
+}
+
+KNOWN_CAP_KEYS = ["setup", "adr", "ui_web", "ui_mobile", "ship", "code_review", "e2e_web"]
+
+def scan_skill_dir(root_dir, max_depth, reverse_sort, index_map):
+    if not root_dir or not os.path.isdir(root_dir):
+        return
+    def walk(cur_dir, depth):
+        if depth > max_depth:
+            return
+        try:
+            names = sorted(os.listdir(cur_dir), reverse=reverse_sort)
+        except OSError:
+            return
+        for name in names:
+            if name in (".git", "node_modules", ".pipeline"):
+                continue
+            full = os.path.join(cur_dir, name)
+            if name == "SKILL.md" and os.path.isfile(full):
+                sname = os.path.basename(cur_dir)
+                if sname and sname not in index_map:
+                    index_map[sname] = full
+            elif depth < max_depth and os.path.isdir(full):
+                walk(full, depth + 1)
+    walk(root_dir, 0)
+
+_cached_skill_index = None
+def build_skill_index():
+    global _cached_skill_index
+    if _cached_skill_index is not None:
+        return _cached_skill_index
+    idx = {}
+    if sibling_skills_root:
+        scan_skill_dir(sibling_skills_root, 2, False, idx)
+    roots = get_path(cfg, "skill_search_roots", DEFAULT_SKILL_ROOTS)
+    if isinstance(roots, list):
+        for r in roots:
+            scan_skill_dir(expand(r), 3, False, idx)
+    for pr_path, max_d, rev in DEFAULT_PLUGIN_ROOTS:
+        scan_skill_dir(expand(pr_path), max_d, rev, idx)
+    _cached_skill_index = idx
+    return idx
+
+def find_first_skill(candidates):
+    idx = build_skill_index()
+    for c in candidates:
+        if c and c in idx:
+            return idx[c]
+    return ""
+
+def looks_like_path(val):
+    return ("/" in val) or ("\\" in val) or val.startswith("~") or val.startswith(".")
+
+def resolve_capability(cap_name):
+    caps_obj = cfg.get("capabilities", {}) if isinstance(cfg, dict) and isinstance(cfg.get("capabilities"), dict) else {}
+    has_key = cap_name in caps_obj
+    raw = caps_obj.get(cap_name) if has_key else None
+    defaults = DEFAULT_CAP_CANDIDATES.get(cap_name, [cap_name])
+
+    if has_key and (raw is None or raw is False or raw in ("disabled", "none")):
+        return {"path": "", "source": "disabled", "configured": ""}
+
+    if isinstance(raw, str) and raw.strip() != "":
+        val = raw.strip()
+        if val == "auto":
+            found = find_first_skill(defaults)
+            return {"path": found, "source": "auto" if found else "missing", "configured": "auto"}
+        if val.startswith("skill:") or not looks_like_path(val):
+            sname = val[6:].strip() if val.startswith("skill:") else val
+            found = find_first_skill([sname])
+            return {"path": found, "source": "skill-name" if found else "missing", "configured": val}
+        expanded = expand(val)
+        if expanded and os.path.isfile(expanded):
+            return {"path": expanded, "source": "configured", "configured": expanded}
+        inferred = os.path.basename(os.path.dirname(expanded)) if os.path.basename(expanded) == "SKILL.md" else os.path.basename(expanded)
+        found = find_first_skill([inferred] + list(defaults))
+        if found:
+            return {"path": found, "source": "stale-fallback", "configured": expanded}
+        return {"path": "", "source": "missing", "configured": expanded}
+
+    found = find_first_skill(defaults)
+    return {"path": found, "source": "discovered" if found else "missing", "configured": ""}
+
+def parse_workflow_meta(file_path, source_label):
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            raw = f.read()
+    except OSError:
+        return None
+    stem = os.path.splitext(os.path.basename(file_path))[0]
+    mode_val = re.sub(r"[^A-Z0-9]+", "_", stem.upper())
+    ws_default = "current"
+    summary = ""
+    fm = re.match(r"^---\r?\n([\s\S]*?)\r?\n---", raw)
+    if fm:
+        block = fm.group(1)
+        m_mode = re.search(r"^mode:\s*(.+)$", block, re.M)
+        m_ws = re.search(r"^workspace_default:\s*(.+)$", block, re.M)
+        m_sum = re.search(r"^summary:\s*(.+)$", block, re.M)
+        if m_mode:
+            mode_val = m_mode.group(1).strip().strip("\"'")
+        if m_ws:
+            ws_default = m_ws.group(1).strip().strip("\"'")
+        if m_sum:
+            summary = m_sum.group(1).strip().strip("\"'")
+    if not summary:
+        hd = re.search(r"^#\s+(.+)$", raw, re.M)
+        summary = hd.group(1).strip() if hd else stem
+    return {"mode": mode_val, "source": source_label, "workspace_default": ws_default, "summary": summary, "path": file_path}
+
+def collect_workflows():
+    by_mode = {}
+    order = []
+    pack_dirs = []
+
+    def put(meta):
+        if not meta:
+            return
+        if meta["mode"] not in by_mode:
+            order.append(meta["mode"])
+        by_mode[meta["mode"]] = meta
+
+    if skill_dir:
+        builtin_dir = os.path.join(skill_dir, "workflows")
+        if os.path.isdir(builtin_dir):
+            for name in sorted(os.listdir(builtin_dir)):
+                if name.endswith(".md"):
+                    put(parse_workflow_meta(os.path.join(builtin_dir, name), "builtin"))
+
+    cfg_packs = get_path(cfg, "workflow_packs", [])
+    cand_dirs = []
+    if isinstance(cfg_packs, list):
+        for p in cfg_packs:
+            exp = expand(p)
+            if exp and os.path.isdir(exp):
+                cand_dirs.append((exp, os.path.basename(exp) or "pack"))
+    user_drop_in = os.path.join(cfg_dir, "workflows")
+    if os.path.isdir(user_drop_in):
+        cand_dirs.append((user_drop_in, "user-workflows"))
+
+    seen_dirs = set()
+    for pdir, label in cand_dirs:
+        real = os.path.abspath(pdir)
+        if real in seen_dirs:
+            continue
+        seen_dirs.add(real)
+        pack_dirs.append(real)
+        sub_wf = os.path.join(real, "workflows")
+        scan_dirs = [sub_wf, real] if os.path.isdir(sub_wf) else [real]
+        for sd in scan_dirs:
+            try:
+                names = sorted(os.listdir(sd))
+            except OSError:
+                continue
+            for name in names:
+                if not name.endswith(".md") or name in ("README.md", "SKILL.md"):
+                    continue
+                full = os.path.join(sd, name)
+                if os.path.isfile(full):
+                    put(parse_workflow_meta(full, label))
+
+    return [by_mode[m] for m in order], pack_dirs
 
 if mode == "exists":
     sys.stdout.write("1" if exists else "0")
@@ -279,32 +741,38 @@ elif mode == "role-chain":
         if isinstance(prof, dict) and prof.get("agent"):
             sys.stdout.write(f"{pname}|{prof['agent']}|{prof.get('args', '')}\n")
 elif mode == "capability":
-    cap_name = args[0]
-    raw = get_path(cfg, f"capabilities.{cap_name}", "")
-    resolved = expand(raw)
-    if resolved and os.path.isfile(resolved):
-        sys.stdout.write(resolved)
+    res = resolve_capability(args[0])
+    if res["path"]:
+        sys.stdout.write(res["path"])
         sys.exit(0)
-    roots = get_path(cfg, "skill_search_roots", [
-        "~/.gemini/config/skills", "~/.agents/skills", "~/.claude/skills", "~/.codex/skills"
-    ])
-    cands = {
-        "setup": ["setup", "orchestration-setup"],
-        "adr": ["adr"],
-        "ui_web": ["ui-verify", "webapp-testing"],
-        "ui_mobile": ["rn-testing", "mobile-verify"],
-        "ship": ["ship"],
-        "code_review": ["pr-review", "code-review-and-quality"],
-        "e2e_web": ["playwright-best-practices", "webapp-testing"],
-    }.get(cap_name, [cap_name])
-    for r in roots:
-        base = expand(r)
-        for c in cands:
-            cand = os.path.join(base, c, "SKILL.md")
-            if os.path.isfile(cand):
-                sys.stdout.write(cand)
-                sys.exit(0)
     sys.exit(1)
+elif mode == "discover":
+    json_out = "--json" in args
+    idx = build_skill_index()
+    skills_obj = {k: idx[k] for k in sorted(idx.keys())}
+    extra_keys = [k for k in (cfg.get("capabilities", {}) if isinstance(cfg, dict) and isinstance(cfg.get("capabilities"), dict) else {}) if k not in KNOWN_CAP_KEYS]
+    caps_obj = {k: resolve_capability(k) for k in KNOWN_CAP_KEYS + extra_keys}
+    workflows, pack_dirs = collect_workflows()
+    if json_out:
+        sys.stdout.write(json.dumps({"skills": skills_obj, "capabilities": caps_obj, "workflow_packs": pack_dirs, "workflows": workflows}, indent=2) + "\n")
+    else:
+        sys.stdout.write("=== DISCOVERED SKILLS ===\n")
+        for k, v in skills_obj.items():
+            sys.stdout.write(f"SKILL:{k}={v}\n")
+        sys.stdout.write("=== RESOLVED CAPABILITIES ===\n")
+        for k, v in caps_obj.items():
+            sys.stdout.write(f"CAP:{k}={v['path'] or 'MISSING'} ({v['source']})\n")
+        sys.stdout.write("=== WORKFLOW PACKS ===\n")
+        for wf in workflows:
+            sys.stdout.write(f"WORKFLOW:{wf['mode']}|{wf['source']}|{wf['workspace_default']}|{wf['path']}\n")
+elif mode == "list-workflows":
+    json_out = "--json" in args
+    workflows, _ = collect_workflows()
+    if json_out:
+        sys.stdout.write(json.dumps(workflows, indent=2) + "\n")
+    else:
+        for wf in workflows:
+            sys.stdout.write(f"{wf['mode']}\t{wf['source']}\t{wf['workspace_default']}\t{wf['summary']}\t{wf['path']}\n")
 elif mode == "dump-flat":
     harness_name = str(get_path(cfg, "harness.name", "generic"))
     out = {
@@ -338,15 +806,17 @@ elif mode == "dump-flat":
         out[f"{prefix}_MODEL_ARGS"] = str(prof.get("args", "")) if isinstance(prof, dict) else ""
         fb = r.get("fallback", []) if isinstance(r, dict) else []
         out[f"{prefix}_FALLBACK"] = ",".join(fb) if isinstance(fb, list) else ""
-    caps = get_path(cfg, "capabilities", {})
-    for k in ["setup", "adr", "ui_web", "ui_mobile", "ship", "code_review", "e2e_web"]:
-        p = expand(caps.get(k, "") if isinstance(caps, dict) else "")
-        out[f"CAP_{k.upper()}"] = p if (p and os.path.isfile(p)) else ""
+    for k in KNOWN_CAP_KEYS:
+        res = resolve_capability(k)
+        out[f"CAP_{k.upper()}"] = res["path"] or ""
     overlays = get_path(cfg, "policy_overlays", [])
     out["POLICY_OVERLAYS"] = ",".join(
         p for p in (expand(x) for x in (overlays if isinstance(overlays, list) else []))
         if p and os.path.isfile(p)
     )
+    workflows, pack_dirs = collect_workflows()
+    out["WORKFLOW_PACKS"] = ",".join(pack_dirs)
+    out["EXTRA_WORKFLOWS"] = ",".join(f"{w['mode']}={w['path']}" for w in workflows if w["source"] != "builtin")
     for k, v in out.items():
         sys.stdout.write(f"{k}\t{v}\n")
 elif mode == "repo-override":
@@ -359,12 +829,18 @@ elif mode == "doctor-data":
     if isinstance(profiles, dict):
         for pname, p in profiles.items():
             if isinstance(p, dict):
-                sys.stdout.write(f"PROFILE\t{pname}\t{p.get('agent', '')}\n")
+                sys.stdout.write(f"PROFILE\t{pname}\t{p.get('agent', '')}\t\t\n")
     caps = get_path(cfg, "capabilities", {})
     if isinstance(caps, dict):
-        for cname, cpath in caps.items():
-            if cpath:
-                sys.stdout.write(f"CAP\t{cname}\t{expand(cpath)}\n")
+        for cname in caps.keys():
+            res = resolve_capability(cname)
+            if res["source"] == "disabled":
+                continue
+            sys.stdout.write(f"CAP\t{cname}\t{res['source']}\t{res['path']}\t{res['configured']}\n")
+    workflows, _ = collect_workflows()
+    for wf in workflows:
+        if wf["source"] != "builtin":
+            sys.stdout.write(f"WORKFLOW\t{wf['mode']}\t{wf['source']}\t{wf['path']}\t\n")
 PY_EOF
   else
     echo "[HALT] Neither node nor python3 is installed to parse ${CONFIG_FILE}." >&2
@@ -1226,6 +1702,14 @@ case "$cmd" in
     run_json_helper capability "$cap_name"
     ;;
 
+  discover)
+    run_json_helper discover "$@"
+    ;;
+
+  list-workflows)
+    run_json_helper list-workflows "$@"
+    ;;
+
   doctor)
     echo "=== Orchestration Framework Doctor ==="
     echo "OS: ${OS_NAME}"
@@ -1258,20 +1742,26 @@ case "$cmd" in
     fi
 
     if [[ -f "$CONFIG_FILE" ]]; then
-      while IFS=$'\t' read -r kind name val; do
+      while IFS=$'\t' read -r kind name detail resolved_val orig_val; do
         [[ -n "$kind" ]] || continue
         if [[ "$kind" == "PROFILE" ]]; then
-          if [[ -n "$val" ]] && command -v "$val" >/dev/null 2>&1; then
-            echo "[OK] Profile '${name}' agent '${val}' found ($(command -v "$val"))"
+          if [[ -n "$detail" ]] && command -v "$detail" >/dev/null 2>&1; then
+            echo "[OK] Profile '${name}' agent '${detail}' found ($(command -v "$detail"))"
           else
-            echo "[WARN] Profile '${name}' agent '${val}' not found on PATH"
+            echo "[WARN] Profile '${name}' agent '${detail}' not found on PATH"
           fi
         elif [[ "$kind" == "CAP" ]]; then
-          if [[ -f "$val" ]]; then
-            echo "[OK] Capability '${name}' -> ${val}"
+          if [[ "$detail" == "configured" && -f "$resolved_val" ]]; then
+            echo "[OK] Capability '${name}' -> ${resolved_val}"
+          elif [[ ( "$detail" == "auto" || "$detail" == "skill-name" || "$detail" == "discovered" ) && -f "$resolved_val" ]]; then
+            echo "[OK] Capability '${name}' (${detail}) -> ${resolved_val}"
+          elif [[ "$detail" == "stale-fallback" && -f "$resolved_val" ]]; then
+            echo "[WARN] Capability '${name}' configured path missing (${orig_val}); resolved dynamically -> ${resolved_val}"
           else
-            echo "[WARN] Capability '${name}' points to missing file: ${val}"
+            echo "[WARN] Capability '${name}' not resolved (configured: ${orig_val:-auto})"
           fi
+        elif [[ "$kind" == "WORKFLOW" ]]; then
+          echo "[OK] Custom workflow '${name}' (${detail}) -> ${resolved_val}"
         fi
       done < <(run_json_helper doctor-data)
     fi
@@ -1677,7 +2167,9 @@ Commands:
   config-env                                               Emit shell-safe env vars from ~/.config/orchestration/config.json
   role-chain <role>                                        Print ordered primary + fallback profiles (profile|agent|args)
   capability <name>                                        Resolve installed capability skill path (e.g. adr, ui_web, ship)
-  doctor                                                   Validate config, runtime CLI, agent binaries, and capability skills
+  discover [--json]                                        Discover skills across skill dirs & plugin caches, capabilities, and workflow packs
+  list-workflows [--json]                                  List built-in and custom workflow pack playbooks
+  doctor                                                   Validate config, runtime CLI, agent binaries, capabilities, and workflow packs
   init [--json] <feature-slug>                             Initialize pipeline workspace and configure git info/exclude
   resolve [--json] [feature-slug]                          Resolve paths & safely bootstrap child worktree
   bootstrap-worktree                                       Bootstrap untracked .env*, node_modules, uv/skills in child worktree

@@ -41,8 +41,8 @@ eval "$("$HELPER" config-env)"
 - **Load Harness Adapter:** Read `${HARNESS_ADAPTER_FILE}` (`adapters/antigravity.md` or `adapters/generic.md`) once to apply the active harness's exploration, waiting (`WAKEUP_MODE`), and file/image tool conventions.
 - **Initialize Shared Pipeline Dir:** Run `eval "$("$HELPER" init <task-slug>)"` to initialize `${PIPELINE_DIR}` (`outputs/`, `tasks/`, `screenshots/`, `logs/`).
   This works both inside and outside Git repositories and honors `pipeline.root` from config.
-- **Capabilities & Policy Overlays:** `config-env` exports resolved paths for installed sibling skills (`CAP_ADR`, `CAP_UI_WEB`, `CAP_UI_MOBILE`, `CAP_SHIP`, `CAP_CODE_REVIEW`, `CAP_E2E_WEB`) and `POLICY_OVERLAYS`.
-  Attach only capabilities relevant to the task; if a capability is empty (not installed), degrade gracefully without failing.
+- **Capabilities & Policy Overlays:** `config-env` exports dynamically resolved paths for installed sibling skills (`CAP_ADR`, `CAP_UI_WEB`, `CAP_UI_MOBILE`, `CAP_SHIP`, `CAP_CODE_REVIEW`, `CAP_E2E_WEB` - discovered across sibling dirs, `skill_search_roots`, and native plugin caches), `POLICY_OVERLAYS`, and any external `EXTRA_WORKFLOWS`.
+  Attach only capabilities relevant to the task; if a capability is empty (not installed or explicitly disabled), degrade gracefully without failing.
 
 ---
 
@@ -56,6 +56,9 @@ Classify the request first, then **read ONLY the matching workflow playbook** be
 | **`PARALLEL_FANOUT`** | Open-ended research, multi-angle codebase/security/doc audits, batch analysis, or map-reduce synthesis across independent shards | `current` (read-only) or `new-child` per shard | [workflows/parallel-fanout.md](./workflows/parallel-fanout.md) |
 | **`PRODUCE_AND_VERIFY`** | Technical docs, RFCs, reports, data transformations, DevOps/infra scripts, or non-app deliverables needing independent review | `current` or `new-child` | [workflows/produce-verify.md](./workflows/produce-verify.md) |
 | **`CUSTOM_DAG`** | Multi-stage pipelines with mixed roles, custom roles (`custom_roles`), or explicit task dependencies (`task-create --deps`) | Per-task (`current` or `new-child`) | [workflows/custom-dag.md](./workflows/custom-dag.md) |
+
+- **Pluggable Workflow Packs:** If `EXTRA_WORKFLOWS` is non-empty (from `workflow_packs` in `config.json` or `~/.config/orchestration/workflows/`), run `"$HELPER" list-workflows` to inspect installed custom workflow modes.
+  If the request fits an installed custom workflow mode, read its playbook instead of the built-in ones without modifying this skill.
 
 ---
 

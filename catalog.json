@@ -1,0 +1,27 @@
+{
+  "version": "4.0.0",
+  "packs": {
+    "core": {
+      "description": "Core multi-CLI orchestration engine, harness adapters, pipeline-helper.sh, and standalone /setup.",
+      "skills": [
+        "orchestration",
+        "setup"
+      ]
+    },
+    "engineering": {
+      "description": "Standalone SDLC engineering skills: /adr, /ship, and /pr-review.",
+      "skills": [
+        "adr",
+        "ship",
+        "pr-review"
+      ]
+    },
+    "ui": {
+      "description": "Web and React Native/Expo visual and E2E QA skills: /ui-verify and /rn-testing.",
+      "skills": [
+        "ui-verify",
+        "rn-testing"
+      ]
+    }
+  }
+}

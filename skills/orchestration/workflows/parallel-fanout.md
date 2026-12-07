@@ -1,3 +1,9 @@
+---
+mode: PARALLEL_FANOUT
+workspace_default: current
+summary: Open-ended research, multi-angle codebase/security/doc audits, batch analysis, or map-reduce synthesis across independent shards
+---
+
 # Workflow: Parallel Fan-Out & Synthesis (Map-Reduce)
 
 Use this workflow when `WORKFLOW_MODE` is **`PARALLEL_FANOUT`**.

@@ -1,3 +1,9 @@
+---
+mode: SDD_ENGINEERING
+workspace_default: new-child
+summary: Software features, APIs, UI/mobile screens, refactors, or verified bugfixes targeting a Git branch/PR
+---
+
 # Workflow: SDD Software Engineering (v4.0 - Modular & Config-Driven)
 
 Use this workflow when `WORKFLOW_MODE` is **`SDD_ENGINEERING`** (features, APIs, UI/mobile screens, refactors, or verified bugfixes inside a Git repository).

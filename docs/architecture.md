@@ -10,7 +10,7 @@ Every component in this repository separates **pure coordination mechanics** (`s
 
 1. **Global User Config (`~/.config/orchestration/config.json`):**
    - Managed by the standalone [`setup`](../skills/setup/SKILL.md) skill and validated against [config.schema.json](../skills/orchestration/schemas/config.schema.json).
-   - Stores harness identity (`wakeup_mode`, `adapter`), runtime CLI (`orca-ide` / `orca` / `auto`), named `profiles` (agent + model args), per-role `fallback` chains, workflow defaults (`max_fix_rounds`, Gate 1/2 modes, `allow_coordinator_hotfix`), `capabilities` paths, optional `policy_overlays`, `custom_roles`, and `repo_overrides`.
+   - Stores harness identity (`wakeup_mode`, `adapter`), runtime CLI (`orca-ide` / `orca` / `auto`), named `profiles` (agent + model args), per-role `fallback` chains, workflow defaults (`max_fix_rounds`, Gate 1/2 modes, `allow_coordinator_hotfix`), `capabilities` (supporting `"auto"`, skill names, or explicit paths resolved across sibling dirs, `skill_search_roots`, and native plugin caches), `workflow_packs`, optional `policy_overlays`, `custom_roles`, and `repo_overrides`.
    - Stored outside the skill install folder so skill upgrades never overwrite personal preferences.
 2. **Core Coordination Skill (`skills/orchestration/`):**
    - [SKILL.md](../skills/orchestration/SKILL.md) acts as a lean router loading **only** the matching workflow playbook:
@@ -21,6 +21,8 @@ Every component in this repository separates **pure coordination mechanics** (`s
    - Harness quirks are isolated into [adapters/antigravity.md](../skills/orchestration/adapters/antigravity.md) and [adapters/generic.md](../skills/orchestration/adapters/generic.md).
 3. **Standalone Domain Skills (Composed via `capabilities`):**
    - [`setup`](../skills/setup/SKILL.md), [`adr`](../skills/adr/SKILL.md), [`ui-verify`](../skills/ui-verify/SKILL.md), [`ship`](../skills/ship/SKILL.md), [`pr-review`](../skills/pr-review/SKILL.md), and [`rn-testing`](../skills/rn-testing/SKILL.md) work standalone in single-agent sessions or get attached dynamically via `REQUIRED_SKILLS`.
+   - Grouped into 3 zero-overlap installable packs in [`catalog.json`](../catalog.json) (`core`, `engineering`, `ui`), while keeping canonical skills under `skills/<name>/` for universal compatibility with `npx skills`, `install.sh --packs`, and native plugins.
+   - Custom workflow playbooks can be dropped into `~/.config/orchestration/workflows/` or registered via `workflow_packs` and discovered via `pipeline-helper.sh list-workflows` without editing `skills/orchestration/SKILL.md`.
    - Missing optional capabilities degrade gracefully instead of failing.
 
 ---

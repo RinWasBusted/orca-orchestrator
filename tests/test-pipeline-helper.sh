@@ -412,6 +412,150 @@ test_installer_modular_skills() {
   )
   [[ -f "${fake_proj}/.agents/skills/orchestration/SKILL.md" ]] || { echo "FAIL: local orchestration install missing" >&2; exit 1; }
   [[ ! -e "${fake_proj}/.agents/skills/setup" ]] || { echo "FAIL: --orchestration-only should skip setup" >&2; exit 1; }
+
+  # Verify --packs core installs only orchestration + setup
+  local pack_home="${TMP_ROOT}/pack-home"
+  mkdir -p "$pack_home"
+  HOME="$pack_home" "$INSTALLER" --target universal --packs core >/dev/null
+  [[ -f "${pack_home}/.agents/skills/orchestration/SKILL.md" ]] || { echo "FAIL: --packs core missing orchestration" >&2; exit 1; }
+  [[ -f "${pack_home}/.agents/skills/setup/SKILL.md" ]] || { echo "FAIL: --packs core missing setup" >&2; exit 1; }
+  [[ ! -e "${pack_home}/.agents/skills/adr" ]] || { echo "FAIL: --packs core should not install engineering pack" >&2; exit 1; }
+  [[ ! -e "${pack_home}/.agents/skills/ui-verify" ]] || { echo "FAIL: --packs core should not install ui pack" >&2; exit 1; }
+
+  # Verify --packs engineering installs adr + ship + pr-review without ui
+  HOME="$pack_home" "$INSTALLER" --target universal --packs engineering >/dev/null
+  [[ -f "${pack_home}/.agents/skills/adr/SKILL.md" ]] || { echo "FAIL: --packs engineering missing adr" >&2; exit 1; }
+  [[ -f "${pack_home}/.agents/skills/ship/SKILL.md" ]] || { echo "FAIL: --packs engineering missing ship" >&2; exit 1; }
+  [[ -f "${pack_home}/.agents/skills/pr-review/SKILL.md" ]] || { echo "FAIL: --packs engineering missing pr-review" >&2; exit 1; }
+  [[ ! -e "${pack_home}/.agents/skills/rn-testing" ]] || { echo "FAIL: --packs engineering should not install rn-testing" >&2; exit 1; }
+
+  # Verify invalid pack fails cleanly
+  if HOME="$pack_home" "$INSTALLER" --target universal --packs invalid-pack >/dev/null 2>&1; then
+    echo "FAIL: invalid --packs value must fail" >&2
+    exit 1
+  fi
+}
+
+test_plugin_aware_capability_discovery() {
+  local fake_home="${TMP_ROOT}/plug-home"
+  local isolated_skill="${TMP_ROOT}/isolated-core/orchestration"
+  mkdir -p "${isolated_skill}/scripts" "${isolated_skill}/adapters" "${isolated_skill}/workflows"
+  cp "$HELPER" "${isolated_skill}/scripts/pipeline-helper.sh"
+  chmod +x "${isolated_skill}/scripts/pipeline-helper.sh"
+  cp "${REPO_ROOT}/skills/orchestration/adapters/generic.md" "${isolated_skill}/adapters/generic.md"
+  cp "${REPO_ROOT}/skills/orchestration/workflows/sdd-engineering.md" "${isolated_skill}/workflows/sdd-engineering.md"
+  local iso_helper="${isolated_skill}/scripts/pipeline-helper.sh"
+
+  # Simulate versioned Claude plugin cache (4.0.0 and 4.1.0 -> 4.1.0 must win) and Antigravity plugin dir
+  mkdir -p \
+    "${fake_home}/.claude/plugins/cache/rinwasbusted/orca-engineering/4.0.0/skills/adr" \
+    "${fake_home}/.claude/plugins/cache/rinwasbusted/orca-engineering/4.1.0/skills/adr" \
+    "${fake_home}/.gemini/config/plugins/orca-ui/skills/ui-verify" \
+    "${fake_home}/.agents/skills/ship"
+  printf -- "---\nname: adr\ndescription: v4.0\n---\n" > "${fake_home}/.claude/plugins/cache/rinwasbusted/orca-engineering/4.0.0/skills/adr/SKILL.md"
+  printf -- "---\nname: adr\ndescription: v4.1\n---\n" > "${fake_home}/.claude/plugins/cache/rinwasbusted/orca-engineering/4.1.0/skills/adr/SKILL.md"
+  printf -- "---\nname: ui-verify\ndescription: agy plugin\n---\n" > "${fake_home}/.gemini/config/plugins/orca-ui/skills/ui-verify/SKILL.md"
+  printf -- "---\nname: ship\ndescription: flat skill\n---\n" > "${fake_home}/.agents/skills/ship/SKILL.md"
+
+  local cfg_dir="${fake_home}/.config/orchestration"
+  mkdir -p "$cfg_dir"
+  local cfg="${cfg_dir}/config.json"
+  cat > "$cfg" <<EOF
+{
+  "version": 1,
+  "harness": { "name": "generic", "wakeup_mode": "reactive", "adapter": "generic" },
+  "runtime": { "backend": "orca", "cli_command": "auto" },
+  "profiles": { "default": { "agent": "codex", "args": "" } },
+  "roles": { "worker": { "profile": "default", "fallback": [] } },
+  "capabilities": {
+    "adr": "${fake_home}/.claude/plugins/cache/rinwasbusted/orca-engineering/3.9.0/skills/adr/SKILL.md",
+    "ui_web": "ui-verify",
+    "ship": null
+  }
+}
+EOF
+
+  local expected_adr="${fake_home}/.claude/plugins/cache/rinwasbusted/orca-engineering/4.1.0/skills/adr/SKILL.md"
+  local expected_ui="${fake_home}/.gemini/config/plugins/orca-ui/skills/ui-verify/SKILL.md"
+
+  local rt
+  for rt in node python3; do
+    command -v "$rt" >/dev/null 2>&1 || continue
+    (
+      local CAP_ADR="" CAP_UI_WEB="" CAP_SHIP=""
+      eval "$(HOME="$fake_home" ORCHESTRATION_CONFIG="$cfg" ORCA_JSON_RUNTIME="$rt" "$iso_helper" config-env)"
+      assert_eq "$expected_adr" "$CAP_ADR" "${rt}: stale plugin path falls back dynamically to newest cached version"
+      assert_eq "$expected_ui" "$CAP_UI_WEB" "${rt}: bare skill name resolves from Antigravity plugin dir"
+      assert_eq "" "$CAP_SHIP" "${rt}: explicit null capability remains disabled"
+    )
+
+    local disc_out
+    disc_out="$(HOME="$fake_home" ORCHESTRATION_CONFIG="$cfg" ORCA_JSON_RUNTIME="$rt" "$iso_helper" discover)"
+    assert_contains "$disc_out" "CAP:adr=${expected_adr} (stale-fallback)" "${rt}: discover reports stale-fallback for upgraded plugin"
+    assert_contains "$disc_out" "CAP:ui_web=${expected_ui} (skill-name)" "${rt}: discover reports skill-name resolution"
+    assert_contains "$disc_out" "CAP:ship=MISSING (disabled)" "${rt}: discover reports disabled capability"
+
+    local doc_out
+    doc_out="$(HOME="$fake_home" ORCHESTRATION_CONFIG="$cfg" ORCA_JSON_RUNTIME="$rt" "$iso_helper" doctor)"
+    assert_contains "$doc_out" "resolved dynamically -> ${expected_adr}" "${rt}: doctor warns and reports dynamic fallback for stale path"
+    assert_contains "$doc_out" "Capability 'ui_web' (skill-name) -> ${expected_ui}" "${rt}: doctor confirms skill-name capability"
+  done
+}
+
+test_pluggable_workflow_packs() {
+  local fake_home="${TMP_ROOT}/wf-home"
+  local cfg_dir="${fake_home}/.config/orchestration"
+  local drop_in="${cfg_dir}/workflows"
+  local pack_dir="${TMP_ROOT}/ext-pack"
+  mkdir -p "$drop_in" "${pack_dir}/workflows"
+
+  cat > "${drop_in}/incident-response.md" <<'EOF'
+---
+mode: INCIDENT_RESPONSE
+workspace_default: current
+summary: Triage production alerts and draft postmortem
+---
+# Incident Response
+EOF
+
+  cat > "${pack_dir}/workflows/release-audit.md" <<'EOF'
+---
+mode: RELEASE_AUDIT
+workspace_default: new-child
+summary: Pre-release security and changelog audit
+---
+# Release Audit
+EOF
+
+  local cfg="${cfg_dir}/config.json"
+  cat > "$cfg" <<EOF
+{
+  "version": 1,
+  "harness": { "name": "generic", "wakeup_mode": "reactive", "adapter": "generic" },
+  "runtime": { "backend": "orca", "cli_command": "auto" },
+  "profiles": { "default": { "agent": "codex", "args": "" } },
+  "roles": { "worker": { "profile": "default", "fallback": [] } },
+  "workflow_packs": ["${pack_dir}"]
+}
+EOF
+
+  local rt
+  for rt in node python3; do
+    command -v "$rt" >/dev/null 2>&1 || continue
+    local wf_out
+    wf_out="$(HOME="$fake_home" ORCHESTRATION_CONFIG="$cfg" ORCA_JSON_RUNTIME="$rt" "$HELPER" list-workflows)"
+    assert_contains "$wf_out" "SDD_ENGINEERING" "${rt}: list-workflows includes builtin SDD_ENGINEERING"
+    assert_contains "$wf_out" "INCIDENT_RESPONSE" "${rt}: list-workflows auto-discovers ~/.config/orchestration/workflows"
+    assert_contains "$wf_out" "RELEASE_AUDIT" "${rt}: list-workflows discovers configured workflow_packs"
+
+    (
+      local EXTRA_WORKFLOWS="" WORKFLOW_PACKS=""
+      eval "$(HOME="$fake_home" ORCHESTRATION_CONFIG="$cfg" ORCA_JSON_RUNTIME="$rt" "$HELPER" config-env)"
+      assert_contains "$EXTRA_WORKFLOWS" "INCIDENT_RESPONSE=${drop_in}/incident-response.md" "${rt}: config-env exports drop-in workflow"
+      assert_contains "$EXTRA_WORKFLOWS" "RELEASE_AUDIT=${pack_dir}/workflows/release-audit.md" "${rt}: config-env exports pack workflow"
+      assert_contains "$WORKFLOW_PACKS" "$pack_dir" "${rt}: config-env exports WORKFLOW_PACKS"
+    )
+  done
 }
 
 run_test "init (spaces in path) & git info/exclude" test_init_spaces_and_git_excludes
@@ -421,7 +565,9 @@ run_test "verify-handoff (YAML frontmatter, legacy & i18n)" test_verify_handoff_
 run_test "verify-handoff anti-tamper" test_anti_tamper_enforcement
 run_test "config.json, role-chain & missing-config fallback" test_config_json_and_role_chains
 run_test "run-checks (script aliases) & doctor" test_run_checks_aliases_and_doctor
-run_test "installer modular skills & symlinks" test_installer_modular_skills
+run_test "installer modular skills, packs & symlinks" test_installer_modular_skills
+run_test "plugin-aware capability discovery & stale fallback (node + python3)" test_plugin_aware_capability_discovery
+run_test "pluggable workflow packs & drop-in discovery (node + python3)" test_pluggable_workflow_packs
 
 echo ""
 echo "ALL TESTS PASSED (${TESTS_PASSED}/${TESTS_RUN})"

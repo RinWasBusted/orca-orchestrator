@@ -99,10 +99,13 @@ cd orca-orchestrator
 Common install flags:
 
 ```bash
+# Install only specific modular packs (core, engineering, ui)
+./scripts/install.sh --target auto --packs core,engineering
+
 # Symlink skills so `git pull` updates all installed harnesses immediately
 ./scripts/install.sh --target all --symlink
 
-# Install only the core orchestration skill (skip standalone sibling skills)
+# Install only the core orchestration skill (skip setup and all sibling packs)
 ./scripts/install.sh --orchestration-only
 ```
 

@@ -1,3 +1,9 @@
+---
+mode: CUSTOM_DAG
+workspace_default: current
+summary: Multi-stage pipelines with mixed roles, custom_roles, or explicit task dependencies (task-create --deps)
+---
+
 # Workflow: Custom Task DAG (`task-create --deps`)
 
 Use this workflow when `WORKFLOW_MODE` is **`CUSTOM_DAG`**.

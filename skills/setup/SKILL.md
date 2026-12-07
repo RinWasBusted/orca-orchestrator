@@ -35,12 +35,16 @@ for bin in orca-ide orca antigravity codex claude gemini opencode aider gh glab 
   p="$(command -v "$bin" 2>/dev/null || true)"
   echo "BIN:${bin}=${p:-MISSING}"
 done
-for root in "$HOME/.gemini/config/skills" "$HOME/.agents/skills" "$HOME/.claude/skills" "$HOME/.codex/skills"; do
+for root in \
+  "$HOME/.gemini/config/skills" "$HOME/.agents/skills" "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.cursor/skills" \
+  "$HOME/.gemini/config/plugins" "$HOME/.claude/plugins/cache" "$HOME/.codex/plugins" "$HOME/.agents/plugins" "$HOME/.cursor/plugins"; do
   if [[ -d "$root" ]]; then
-    find "$root" -maxdepth 2 -name "SKILL.md" 2>/dev/null | sed "s|^|SKILL:|"
+    find "$root" -maxdepth 6 -name "SKILL.md" 2>/dev/null | sed "s|^|SKILL:|"
   fi
 done
 ```
+
+Once `orchestration/scripts/pipeline-helper.sh` is located (either relative to sibling skills or from the `SKILL:` output above), prefer running `"$HELPER" discover` to inspect resolved capabilities across sibling dirs, flat skill roots, and native plugin caches, plus any installed workflow packs.
 
 Also check:
 - **Linux `orca` safety:** If `OS=Linux` and `orca` resolves to `/usr/bin/orca`, treat it as the GNOME screen reader and prefer `orca-ide` (or the user's Orca CLI shim).
@@ -62,16 +66,13 @@ Present a brief summary of what was detected (OS, runtime CLI, installed agent C
    - External user cache (`~/.cache/orchestration/pipelines`, keeps repos untouched).
 
 ### Step 3: Write `~/.config/orchestration/config.json`
-1. Locate the `orchestration` skill directory (from the discovered `SKILL:` paths above) to link `$schema` to `<orchestration-dir>/schemas/config.schema.json`.
-2. Populate `capabilities` using **only** the `SKILL.md` paths actually found on the user's machine (set unfound capabilities to `null` or omit them):
-   - `setup` -> discovered `setup/SKILL.md`
-   - `adr` -> discovered `adr/SKILL.md`
-   - `ui_web` -> discovered `ui-verify/SKILL.md` (or `webapp-testing/SKILL.md`)
-   - `ui_mobile` -> discovered `rn-testing/SKILL.md` (or `mobile-verify/SKILL.md`)
-   - `ship` -> discovered `ship/SKILL.md`
-   - `code_review` -> discovered `pr-review/SKILL.md` (or `code-review-and-quality/SKILL.md`)
-   - `e2e_web` -> discovered `playwright-best-practices/SKILL.md`
-3. Write valid formatted JSON to `~/.config/orchestration/config.json` (creating `~/.config/orchestration/` if needed).
+1. Locate the `orchestration` skill directory (from `"$HELPER" discover` or the `SKILL:` paths above) to link `$schema` to `<orchestration-dir>/schemas/config.schema.json`.
+2. Populate `capabilities` cleanly:
+   - Prefer upgrade-safe skill names (such as `"adr"`, `"ui-verify"`, `"rn-testing"`, `"ship"`, `"pr-review"`) or `"auto"` when skills live inside versioned native plugin caches so plugin upgrades never break saved paths.
+   - Use an explicit `SKILL.md` path only when pinning a custom skill outside standard search/plugin roots, and set `null` (or `"disabled"`) to explicitly opt out of a capability.
+   - Standard capability keys: `setup`, `adr`, `ui_web`, `ui_mobile`, `ship`, `code_review`, `e2e_web`.
+3. Preserve any existing `workflow_packs`, `custom_roles`, `policy_overlays`, and `repo_overrides` when reconfiguring.
+4. Write valid formatted JSON to `~/.config/orchestration/config.json` (creating `~/.config/orchestration/` if needed).
 
 ### Step 4: Verify With `doctor`
 Run the helper's built-in health check:

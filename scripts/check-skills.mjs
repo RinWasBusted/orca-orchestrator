@@ -158,7 +158,108 @@ for (const sh of scriptFiles) {
   }
 }
 
+function validateCatalogAndWorkflows(skillFiles) {
+  const catalogPath = join(repoRoot, "catalog.json");
+  const pkgPath = join(repoRoot, "package.json");
+  const pluginPath = join(repoRoot, ".claude-plugin", "plugin.json");
+
+  if (!existsSync(catalogPath)) {
+    failures.push("catalog.json: missing pack catalog");
+  } else {
+    try {
+      const catalog = JSON.parse(readFileSync(catalogPath, "utf8"));
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+      const plugin = JSON.parse(readFileSync(pluginPath, "utf8"));
+
+      if (catalog.version !== pkg.version) {
+        failures.push(`catalog.json: version '${catalog.version}' does not match package.json '${pkg.version}'`);
+      }
+      if (catalog.version !== plugin.version) {
+        failures.push(`catalog.json: version '${catalog.version}' does not match .claude-plugin/plugin.json '${plugin.version}'`);
+      }
+
+      const packs = catalog.packs;
+      if (!packs || typeof packs !== "object" || Object.keys(packs).length === 0) {
+        failures.push("catalog.json: 'packs' must be a non-empty object");
+      } else {
+        const seenSkills = new Map();
+        const installText = readFileSync(join(repoRoot, "scripts", "install.sh"), "utf8");
+        for (const [packName, packDef] of Object.entries(packs)) {
+          if (!packDef || !Array.isArray(packDef.skills) || packDef.skills.length === 0) {
+            failures.push(`catalog.json: pack '${packName}' must define a non-empty 'skills' array`);
+            continue;
+          }
+          for (const skillName of packDef.skills) {
+            if (seenSkills.has(skillName)) {
+              failures.push(`catalog.json: skill '${skillName}' overlaps across packs '${seenSkills.get(skillName)}' and '${packName}'`);
+            } else {
+              seenSkills.set(skillName, packName);
+            }
+            const target = join(repoRoot, "skills", skillName, "SKILL.md");
+            if (!existsSync(target)) {
+              failures.push(`catalog.json: pack '${packName}' references missing skill '${skillName}'`);
+            }
+          }
+          const expectedCase = new RegExp(`\\b${packName}\\)\\s+pack_skills=\\(${packDef.skills.join("\\s+")}\\)`);
+          if (!expectedCase.test(installText)) {
+            failures.push(`scripts/install.sh: pack '${packName}' is out of sync with catalog.json (${packDef.skills.join(" ")})`);
+          }
+        }
+
+        for (const sf of skillFiles) {
+          const skillName = basenameOfParent(sf);
+          if (!seenSkills.has(skillName)) {
+            failures.push(`catalog.json: skill '${skillName}' exists in skills/ but is not assigned to any pack`);
+          }
+        }
+      }
+    } catch (err) {
+      failures.push(`catalog.json: invalid JSON (${err.message})`);
+    }
+  }
+
+  const wfDir = join(repoRoot, "skills", "orchestration", "workflows");
+  if (existsSync(wfDir)) {
+    const wfFiles = walk(wfDir, (_p, name) => name.endsWith(".md"));
+    const seenModes = new Set();
+    for (const wf of wfFiles) {
+      const rel = relative(repoRoot, wf);
+      const text = readFileSync(wf, "utf8");
+      const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+      if (!match) {
+        failures.push(`${rel}: built-in workflow missing YAML frontmatter (mode, workspace_default, summary)`);
+        continue;
+      }
+      const block = match[1];
+      const modeMatch = block.match(/^mode:\s*(.+)$/m);
+      const wsMatch = block.match(/^workspace_default:\s*(.+)$/m);
+      const sumMatch = block.match(/^summary:\s*(.+)$/m);
+      if (!modeMatch || !modeMatch[1].trim()) {
+        failures.push(`${rel}: workflow frontmatter missing 'mode'`);
+      } else {
+        const mode = modeMatch[1].trim();
+        if (seenModes.has(mode)) {
+          failures.push(`${rel}: duplicate built-in workflow mode '${mode}'`);
+        }
+        seenModes.add(mode);
+      }
+      if (!wsMatch || !wsMatch[1].trim()) {
+        failures.push(`${rel}: workflow frontmatter missing 'workspace_default'`);
+      }
+      if (!sumMatch || !sumMatch[1].trim()) {
+        failures.push(`${rel}: workflow frontmatter missing 'summary'`);
+      }
+    }
+  }
+}
+
+function basenameOfParent(filePath) {
+  const parts = dirname(filePath).split(/[\\/]/);
+  return parts[parts.length - 1];
+}
+
 validatePluginManifests();
+validateCatalogAndWorkflows(skillFiles);
 
 if (failures.length > 0) {
   console.error("Repository validation failed:\n");

@@ -1,3 +1,9 @@
+---
+mode: PRODUCE_AND_VERIFY
+workspace_default: current
+summary: Technical docs, RFCs, reports, data transformations, DevOps/infra scripts, or non-app deliverables needing independent review
+---
+
 # Workflow: Produce & Verify (General Deliverables)
 
 Use this workflow when `WORKFLOW_MODE` is **`PRODUCE_AND_VERIFY`**.

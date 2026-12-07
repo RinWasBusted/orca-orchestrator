@@ -162,7 +162,7 @@
     },
     "capabilities": {
       "type": "object",
-      "description": "Maps logical capability hooks to standalone skill SKILL.md paths (tilde-expanded). Omit or set null if not installed.",
+      "description": "Maps logical capability hooks to 'auto', a skill name (e.g. 'adr', upgrade-safe across plugin caches), an explicit SKILL.md path (tilde-expanded), or null/'disabled' to opt out.",
       "additionalProperties": {
         "type": ["string", "null"]
       }
@@ -174,8 +174,15 @@
         "~/.gemini/config/skills",
         "~/.agents/skills",
         "~/.claude/skills",
-        "~/.codex/skills"
+        "~/.codex/skills",
+        "~/.cursor/skills"
       ]
+    },
+    "workflow_packs": {
+      "type": "array",
+      "description": "Optional directories containing extra workflow playbooks (workflows/*.md or *.md) and optional roles/*.md or templates/*.md. ~/.config/orchestration/workflows/ is also auto-discovered when present.",
+      "items": { "type": "string" },
+      "default": []
     },
     "policy_overlays": {
       "type": "array",

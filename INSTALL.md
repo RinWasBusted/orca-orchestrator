@@ -30,7 +30,8 @@ Choose one installation mode:
   ./scripts/install.sh --target auto
   ```
   Pass `--symlink` if you want `git pull` updates to apply immediately across installed harnesses.
-  Pass `--orchestration-only` to install only `orchestration` without the standalone sibling skills (`setup`, `adr`, `ui-verify`, `ship`, `pr-review`, `rn-testing`).
+  Pass `--packs core` (or `--packs core,engineering` / `--packs core,ui`, defined in [catalog.json](./catalog.json)) to install only the skill packs you need without colliding with existing skills.
+  Pass `--orchestration-only` to install only `orchestration` without `setup` or sibling packs.
 
 - **Option B: Universal Skills CLI (`npx skills`):**
   ```bash

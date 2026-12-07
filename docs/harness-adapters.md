@@ -34,8 +34,8 @@ Instead of hand-editing JSON, run the standalone **`/setup`** skill ([skills/set
 - **`profiles` & `roles`:** Named `{ agent, args }` bundles mapped to logical roles (`worker`, `fast_worker`, `coder`, `sdd_coder`, `tester_red`, `tester`, `reviewer`) with ordered `fallback` arrays queried via `pipeline-helper.sh role-chain <role>`.
 - **`workflow`:** `default_sdd_mode`, `max_fix_rounds`, `gates.gate1`, `gates.gate2`, `allow_coordinator_hotfix`, `strict_evidence`.
 - **`git`:** `pr_provider` (`auto | github | gitlab | bitbucket | none`), `auto_commit`, `commit_style`.
-- **`capabilities`:** Paths to installed standalone skills (`setup`, `adr`, `ui_web`, `ui_mobile`, `ship`, `code_review`, `e2e_web`).
-- **`policy_overlays`, `custom_roles`, `repo_overrides`:** Optional global `.md` policy overlays, custom DAG roles, and per-repo overrides keyed by absolute path (zero files needed inside target repositories).
+- **`capabilities`:** Logical capability hooks (`setup`, `adr`, `ui_web`, `ui_mobile`, `ship`, `code_review`, `e2e_web`) supporting `"auto"`, upgrade-safe skill names (resolved dynamically across sibling dirs, `skill_search_roots`, and native plugin caches), explicit `SKILL.md` paths, or `null` to opt out.
+- **`workflow_packs`, `policy_overlays`, `custom_roles`, `repo_overrides`:** Optional pluggable workflow directories (in addition to auto-discovered `~/.config/orchestration/workflows/`), global `.md` policy overlays, custom DAG roles, and per-repo overrides keyed by absolute path (zero files needed inside target repositories).
 
 ---
 
