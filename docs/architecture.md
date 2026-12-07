@@ -42,8 +42,10 @@ In `FULL_SDD`, Tester Phase 1 authors tests strictly from `spec.md` and typed co
 3. No uncommitted (`git diff` / `git diff --cached`) edits touch Phase 1 test files.
 4. When Tester Phase 2 legitimately fixes a harness/false-positive bug in a separate `TEST_COMMIT`, `anti-tamper` auto-excludes `TEST_COMMIT` **only** when distinct from Coder's `COMMIT` and instructs Reviewer to inspect `git show <TEST_COMMIT>` statically.
 
-### 2.3 Frontmatter-Friendly Handoffs & Language-Agnostic Anti-Empty-Pass
+### 2.3 Canonical Report Templates, `render-spec` Compilation & Anti-Empty-Pass
 Every stage communicates via files inside `${PIPELINE_DIR}/` (`spec.md`, `red-test-baseline.md`, `changes.md`, `test-results.md`, `review.md`, `outputs/*.md`):
+- All report schemas live in one single source of truth under `skills/orchestration/templates/` (`red-test-baseline-template.md`, `changes-template.md`, `test-results-template.md`, `review-template.md`, `output-template.md`, `critic-review-template.md`).
+- `pipeline-helper.sh render-spec` compiles one self-contained `--spec-file` under `${PIPELINE_DIR}/tasks/<stage>-spec.md` combining stage constraints (`READ_ONLY`, `BLIND_RED`, `ANTI_TAMPER`, `WRITE_SCOPE`), inputs, dynamically resolved standalone skills (degrading gracefully on `--orchestration-only` installs), the thin built-in role contract, and the exact inlined report template so workers never suffer multi-file prompt amnesia.
 - Supports both **YAML frontmatter** (`status: PASS`, `verdict: SHIP`) and legacy Line-1 headers.
 - `verify-handoff spec` halts Gate 1 if any `- [ ]` Open Questions remain or `ADR_REQUIRED: true` lacks `adr-draft.md`.
 - `verify-handoff tester-p2` enforces `.png` screenshots when `UI_IMPACT: true` unless `SCREENSHOTS_REQUIRED: false` is explicitly set (for headless component libraries or non-browser environments).

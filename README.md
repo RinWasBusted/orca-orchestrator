@@ -154,7 +154,7 @@ Verify your config, Git, Orca binary, configured worker CLIs, and capability ski
 | **`pr-review`** *(Optional Companion)* | Standalone Pull Request & Diff Auditor | 5-axis rubric (Correctness, Security, Test Rigor, Architecture, Performance) + Anti-Nitpick rule | [skills/pr-review/SKILL.md](./skills/pr-review/SKILL.md) |
 | **`rn-testing`** *(Optional Companion)* | React Native & Expo QA Protocol | Hardware vs. web triage, Playwright on Mobile (`390x844`) & Tablet (`768x1024`), Maestro fallback | [skills/rn-testing/SKILL.md](./skills/rn-testing/SKILL.md) |
 
-Read [docs/architecture.md](./docs/architecture.md) and [docs/harness-adapters.md](./docs/harness-adapters.md) for deep technical details and schema documentation ([config.schema.json](./skills/orchestration/schemas/config.schema.json)).
+Read [docs/architecture.md](./docs/architecture.md), [docs/harness-adapters.md](./docs/harness-adapters.md), and [docs/creating-workflows.md](./docs/creating-workflows.md) for deep technical details, custom workflow authoring, and schema documentation ([config.schema.json](./skills/orchestration/schemas/config.schema.json)).
 
 ---
 

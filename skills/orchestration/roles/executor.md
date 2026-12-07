@@ -41,26 +41,5 @@ Operate strictly within your assigned workspace mode, write scope, and exit crit
 
 ## 4. Output Deliverable (`${PIPELINE_DIR}/outputs/<task-or-shard-id>.md`)
 
-YAML frontmatter (preferred) or legacy Line-1 `STATUS: ...` are both accepted by `verify-handoff`:
-
-```markdown
----
-status: DONE | BLOCKED | FAILED
-task_id: <task-or-shard-id>
-timestamp: <ISO-8601>
-commit: <short-commit-hash | N/A>
----
-
-## 1. Summary of Work & Deliverables
-- <Concise summary of findings, changes, or generated artifacts>
-- **Deliverable Paths:** `<path/to/output-or-modified-files>`
-
-## 2. Evidence & Verification Counts (Mandatory - Non-Empty)
-- **Items / Files Inspected or Processed:** <integer >= 1, with concrete paths/sources>
-- **Verification Commands Executed:** `<command> -> <exit code + countable summary> | N/A (Read-only analysis)`
-- **Key Citations (`file:line` / Primary Sources):**
-  - `<path/to/file:L10-L25>`: <Verified observation>
-
-## 3. Open Risks or Blockers (If Any)
-- `NONE | <Concise blocker description>`
-```
+Write your assigned output path using the canonical [output-template.md](../templates/output-template.md) (`status: DONE | BLOCKED | FAILED`, `task_id`, `commit`, plus mandatory non-empty evidence/counts; YAML frontmatter preferred, legacy Line-1 `STATUS: ...` also accepted by `verify-handoff`).
+When dispatched via `render-spec`, the exact template is inlined in the **Required Output Report Template** section below; otherwise read `${TEMPLATES_DIR}/output-template.md`.

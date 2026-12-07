@@ -57,27 +57,5 @@ Perform an adversarial audit against `spec.md` before human merge, writing ONLY 
 
 ## 4. Output Deliverable (`${PIPELINE_DIR}/review.md`)
 
-YAML frontmatter (preferred) or legacy Line-1 `VERDICT: ...` are both accepted by `verify-handoff`:
-
-```markdown
----
-verdict: SHIP | NEEDS WORK | BLOCK
-retest_e2e_required: true | false
-reviewed_commit: <short-commit-hash>
-timestamp: <ISO-8601>
----
-
-## 1. Executive Audit Summary
-- **Spec, Entrypoint Parity & Asset Reuse:** <PASS | FAIL>
-- **ADR Compliance:** <PASS | FAIL | N/A>
-- **Test Integrity & Single-Fault Isolation:** <PASS | FAIL>
-- **Attached Verification / Visual Audit:** <PASS | FAIL | N/A>
-- **Security, Reliability & Static Safety:** <PASS | FAIL>
-
-## 2. Detailed Findings (By Severity)
-- `[BLOCKER | MAJOR | NIT]` `path/to/file:line` - **Issue:** <Clear description>. **Required Fix:** <Actionable instruction>.
-*(If zero Blocker/Major findings, state: "No blocking or major defects identified.")*
-
-## 3. Spec Acceptance Criteria & Entrypoint Sign-Off
-- [x] AC 1 / Entrypoint: Verified in `file:line` & tested in `test-file:line`
-```
+Write `${PIPELINE_DIR}/review.md` using the canonical [review-template.md](../templates/review-template.md) (`verdict: SHIP | NEEDS WORK | BLOCK`, `retest_e2e_required: true | false`, `reviewed_commit`; YAML frontmatter preferred, legacy Line-1 `VERDICT: ...` also accepted by `verify-handoff`).
+When dispatched via `render-spec`, the exact template is inlined in the **Required Output Report Template** section below; otherwise read `${TEMPLATES_DIR}/review-template.md`.

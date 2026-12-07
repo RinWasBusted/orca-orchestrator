@@ -57,8 +57,9 @@ Classify the request first, then **read ONLY the matching workflow playbook** be
 | **`PRODUCE_AND_VERIFY`** | Technical docs, RFCs, reports, data transformations, DevOps/infra scripts, or non-app deliverables needing independent review | `current` or `new-child` | [workflows/produce-verify.md](./workflows/produce-verify.md) |
 | **`CUSTOM_DAG`** | Multi-stage pipelines with mixed roles, custom roles (`custom_roles`), or explicit task dependencies (`task-create --deps`) | Per-task (`current` or `new-child`) | [workflows/custom-dag.md](./workflows/custom-dag.md) |
 
-- **Pluggable Workflow Packs:** If `EXTRA_WORKFLOWS` is non-empty (from `workflow_packs` in `config.json` or `~/.config/orchestration/workflows/`), run `"$HELPER" list-workflows` to inspect installed custom workflow modes.
+- **Pluggable Workflow Packs & Per-Stage Skill Routing:** If `EXTRA_WORKFLOWS` is non-empty (from `workflow_packs` in `config.json` or `~/.config/orchestration/workflows/`), run `"$HELPER" list-workflows` to inspect installed custom workflow modes.
   If the request fits an installed custom workflow mode, read its playbook instead of the built-in ones without modifying this skill.
+  Each workflow file explicitly owns its per-stage `--skill` wiring: built-in workflows reference portable capability slots (`code_review`, `ui_web`, `ui_mobile`, `e2e_web`, `adr`, `ship`) so users can swap implementations in `config.json`, while custom workflows (scaffolded from [templates/workflow-template.md](./templates/workflow-template.md)) can reference either capability slots or concrete installed skill names directly via `render-spec --skill`.
 
 ---
 
@@ -81,14 +82,25 @@ Enforce one of these two isolation rules on every run:
 ### 5.1 Canonical Dispatch Commands
 - **Create Run (when using task graphs or starting a non-SDD goal):**
   `$ORCA_BIN orchestration run-create --objective "<concise goal>" --json`
-- **Start Worker:** Always pass `[Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]` in `--task-title` so workers resolve both paths dynamically without hardcoded install directories:
+- **Compile Self-Contained Worker Spec (`render-spec`) & Start Worker:**
+  Compile one self-contained `--spec-file` per stage under `${PIPELINE_DIR}/tasks/<stage>-spec.md` combining the built-in role contract, resolved standalone skills (degrading gracefully if optional skills are not installed), stage constraints (`READ_ONLY`, `BLIND_RED`, `ANTI_TAMPER`, `WRITE_SCOPE`), input paths, and the exact inlined report template from `templates/`.
+  Always pass `[Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]` in `--task-title` so workers resolve both paths dynamically without hardcoded install directories:
   ```bash
+  SPEC_FILE="$("$HELPER" render-spec "<slug>" "<stage-id>" \
+    --role "<role>" \
+    --skill "<cap-or-skill-path>" \
+    --input "<input-path>" \
+    --output "<output-path>" \
+    --template "<template-name>" \
+    --constraint "<non-negotiable-constraint>")"
+
   $ORCA_BIN orchestration worker-start \
     --task-title "<Task Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]" \
-    --spec-file "<role-or-task-spec.md>" \
+    --spec-file "$SPEC_FILE" \
     --worktree <current | new-child ...> \
     --agent "$AGENT" $MODEL_ARGS --json
   ```
+  *(Direct `--spec-file "${ROLES_DIR}/<role>.md"` remains supported for minimal dispatches, in which case workers read the matching template from `${TEMPLATES_DIR}/`.)*
 - **Check, Steer & Release:** Use `$ORCA_BIN orchestration check --run "$RUN_ID"` (never pass `--from` to `check`), `$ORCA_BIN orchestration send --to "dispatch:<id>"` (or `--to "@all"`), `gate-create` / `gate-resolve` for human checkpoints, and `worker-release --dispatch "<id>"` **only after final human acceptance (Gate 2)** so workers remain available for post-review fixes.
 
 ### 5.2 Golden Execution Rules

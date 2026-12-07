@@ -28,17 +28,26 @@ It is designed for multi-stage pipelines that do not fit a single template, such
    ```bash
    $ORCA_BIN orchestration run-create --objective "<DAG goal>" --json
    ```
-3. Draft `${PIPELINE_DIR}/brief.md` from `${TEMPLATES_DIR}/brief-template.md` (`WORKFLOW_MODE: CUSTOM_DAG`), listing every DAG node ID, its role (built-in or from `custom_roles`), dependencies, `WORKSPACE_MODE`, `WRITE_SCOPE`, `OUTPUT_PATH`, and exit criteria.
+3. Draft `${PIPELINE_DIR}/brief.md` from `${TEMPLATES_DIR}/brief-template.md` (`WORKFLOW_MODE: CUSTOM_DAG`), listing every DAG node ID, its role (built-in or from `custom_roles`), explicit per-node `Skills (--skill)` (capability slots like `code_review`/`adr`/`ui_web` or concrete installed skill names), dependencies, `WORKSPACE_MODE`, `WRITE_SCOPE`, `OUTPUT_PATH`, and exit criteria.
 4. Write per-node spec files in `${PIPELINE_DIR}/tasks/<node-id>.md` if nodes require distinct instructions.
 5. Run `"$HELPER" verify-handoff <task-slug> brief`.
 
-### Step 2: Register Task Graph
-Register each node with `--deps`:
+### Step 2: Compile Per-Node Specs & Register Task Graph
+For each DAG node, compile a self-contained spec file via `"$HELPER" render-spec` (combining the built-in or `custom_roles` role contract, assigned standalone skills, upstream input paths, output template, and `WRITE_SCOPE` constraints), then register each node with `--deps`:
 ```bash
+NODE_SPEC="$("$HELPER" render-spec "<slug>" "<node-id>" \
+  --role "<built-in-or-custom-role>" \
+  --skill "<node-skills-or-NONE>" \
+  --input "brief.md" \
+  --input "outputs/<upstream-node-id>.md" \
+  --output "outputs/<node-id>.md" \
+  --template "<output | critic-review | review>" \
+  --constraint "WRITE_SCOPE: <disjoint paths or READ_ONLY_PROJECT>")"
+
 $ORCA_BIN orchestration task-create \
   --run "$RUN_ID" \
   --task-title "[<node-id>] <Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]" \
-  --spec-file "${PIPELINE_DIR}/tasks/<node-id>.md" \
+  --spec-file "$NODE_SPEC" \
   --deps '["<upstream_task_id>"]' \
   --json
 ```

@@ -558,6 +558,92 @@ EOF
   done
 }
 
+test_render_spec_and_templates() {
+  local repo="${TMP_ROOT}/repo-render"
+  init_sample_repo "$repo"
+  (cd "$repo" && ORCHESTRATION_CONFIG=/nonexistent "$HELPER" init feat-render >/dev/null)
+
+  local custom_role_file="${TMP_ROOT}/custom-auditor.md"
+  cat > "$custom_role_file" <<'EOF'
+# Custom Role: Security Auditor
+Inspect auth boundaries and token validation.
+EOF
+
+  local cfg="${TMP_ROOT}/render-config.json"
+  cat > "$cfg" <<EOF
+{
+  "version": 1,
+  "harness": { "name": "generic", "wakeup_mode": "reactive", "adapter": "generic" },
+  "runtime": { "backend": "orca", "cli_command": "auto" },
+  "profiles": { "default": { "agent": "codex", "args": "" } },
+  "roles": { "reviewer": { "profile": "default", "fallback": [] } },
+  "capabilities": {
+    "code_review": "${REPO_ROOT}/skills/pr-review/SKILL.md",
+    "ui_web": null
+  },
+  "custom_roles": {
+    "sec_auditor": { "prompt": "${custom_role_file}", "profile": "default", "fallback": [] }
+  }
+}
+EOF
+
+  # 1. Built-in role + resolved capability + missing optional skill + canonical report template
+  local spec_path
+  spec_path="$(cd "$repo" && ORCHESTRATION_CONFIG="$cfg" "$HELPER" render-spec feat-render reviewer \
+    --role reviewer \
+    --template review \
+    --input "spec.md,changes.md" \
+    --output "review.md" \
+    --skill "code_review,nonexistent-optional-skill" \
+    --constraint "READ_ONLY: never modify repo files" \
+    --note "Round 1 full audit")"
+
+  assert_eq "${repo}/.pipeline/feat-render/tasks/reviewer-spec.md" "$spec_path" "render-spec writes to tasks/<stage>-spec.md"
+  [[ -s "$spec_path" ]] || { echo "FAIL: compiled spec file missing" >&2; exit 1; }
+
+  local spec_content
+  spec_content="$(cat "$spec_path")"
+  assert_contains "$spec_content" "READ_ONLY: never modify repo files" "render-spec includes stage constraints"
+  assert_contains "$spec_content" "${repo}/.pipeline/feat-render/spec.md" "render-spec resolves relative pipeline inputs"
+  assert_contains "$spec_content" "${repo}/.pipeline/feat-render/changes.md" "render-spec splits comma-separated inputs"
+  assert_contains "$spec_content" "${repo}/.pipeline/feat-render/review.md" "render-spec resolves relative output path"
+  assert_contains "$spec_content" "${REPO_ROOT}/skills/pr-review/SKILL.md" "render-spec resolves installed capability skill"
+  assert_contains "$spec_content" "[OPTIONAL - NOT INSTALLED]" "render-spec degrades gracefully on missing optional skill"
+  assert_contains "$spec_content" "Four-Pillar Orchestration Audit Rubric" "render-spec inlines built-in role contract"
+  assert_contains "$spec_content" "verdict: SHIP | NEEDS WORK | BLOCK" "render-spec inlines canonical review template"
+  assert_contains "$spec_content" "Round 1 full audit" "render-spec includes stage notes"
+
+  # 2. Custom role prompt lookup + output template
+  local custom_spec
+  custom_spec="$(cd "$repo" && ORCHESTRATION_CONFIG="$cfg" "$HELPER" render-spec feat-render sec-audit \
+    --role sec_auditor \
+    --template output \
+    --output "outputs/sec-audit.md")"
+  local custom_content
+  custom_content="$(cat "$custom_spec")"
+  assert_contains "$custom_content" "Custom Role: Security Auditor" "render-spec resolves custom_roles prompt from config"
+  assert_contains "$custom_content" "status: DONE | BLOCKED | FAILED" "render-spec inlines output template"
+
+  # 3. Missing role or template must fail cleanly
+  if (cd "$repo" && ORCHESTRATION_CONFIG="$cfg" "$HELPER" render-spec feat-render bad --role no-such-role >/dev/null 2>&1); then
+    echo "FAIL: render-spec must reject unknown --role" >&2
+    exit 1
+  fi
+  if (cd "$repo" && ORCHESTRATION_CONFIG="$cfg" "$HELPER" render-spec feat-render bad --template no-such-template >/dev/null 2>&1); then
+    echo "FAIL: render-spec must reject unknown --template" >&2
+    exit 1
+  fi
+
+  # 4. Verify all 6 canonical report templates exist
+  local tpl
+  for tpl in red-test-baseline changes test-results review output critic-review; do
+    [[ -s "${REPO_ROOT}/skills/orchestration/templates/${tpl}-template.md" ]] || {
+      echo "FAIL: missing canonical template ${tpl}-template.md" >&2
+      exit 1
+    }
+  done
+}
+
 run_test "init (spaces in path) & git info/exclude" test_init_spaces_and_git_excludes
 run_test "worktree bootstrap (no symlinks & opt-out)" test_worktree_bootstrap_no_symlinks
 run_test "inventory & polyglot/capability detection" test_inventory_and_polyglot_detection
@@ -568,6 +654,7 @@ run_test "run-checks (script aliases) & doctor" test_run_checks_aliases_and_doct
 run_test "installer modular skills, packs & symlinks" test_installer_modular_skills
 run_test "plugin-aware capability discovery & stale fallback (node + python3)" test_plugin_aware_capability_discovery
 run_test "pluggable workflow packs & drop-in discovery (node + python3)" test_pluggable_workflow_packs
+run_test "render-spec compilation & canonical report templates" test_render_spec_and_templates
 
 echo ""
 echo "ALL TESTS PASSED (${TESTS_PASSED}/${TESTS_RUN})"

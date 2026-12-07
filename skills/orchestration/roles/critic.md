@@ -32,27 +32,7 @@ Audit Executor deliverables against `brief.md` and primary sources, catch ungrou
 
 ## 3. Output Deliverable (`${PIPELINE_DIR}/review.md`)
 
-YAML frontmatter (preferred) or legacy Line-1 `VERDICT: ...` are both accepted by `verify-handoff`:
-
-```markdown
----
-verdict: APPROVED | NEEDS_REVISION | REJECTED
-timestamp: <ISO-8601>
-outputs_checked: <integer >= 1>
----
-
-## 1. Verification & Grounding Summary
-- **Exit Criteria Coverage:** <PASS | FAIL>
-- **Primary-Source Spot-Checks Performed:** <Exact files/lines/commands independently verified>
-- **Cross-Shard Consistency (If Fan-Out):** <PASS | FAIL | N/A>
-- **Write-Scope & Anti-Empty-Pass Audit:** <PASS | FAIL>
-
-## 2. Detailed Findings (By Severity)
-- `[BLOCKER | MAJOR | NIT]` `<shard-or-file:line>` - **Issue:** <Clear defect>. **Required Fix:** <Actionable instruction>.
-*(If zero Blocker/Major findings, state: "No blocking or major defects identified.")*
-
-## 3. Exit Criteria Sign-Off
-- [x] Criterion 1: Verified via `<artifact/command/file:line>`
-```
+Write `${PIPELINE_DIR}/review.md` using the canonical [critic-review-template.md](../templates/critic-review-template.md) (`verdict: APPROVED | NEEDS_REVISION | REJECTED`, `outputs_checked`; YAML frontmatter preferred, legacy Line-1 `VERDICT: ...` also accepted by `verify-handoff`).
+When dispatched via `render-spec`, the exact template is inlined in the **Required Output Report Template** section below; otherwise read `${TEMPLATES_DIR}/critic-review-template.md`.
 
 If running in `PARALLEL_FANOUT` and `verdict: APPROVED`, also synthesize all verified shard outputs into `${PIPELINE_DIR}/final-report.md` with explicit citations back to `outputs/<shard-id>.md` and primary sources.

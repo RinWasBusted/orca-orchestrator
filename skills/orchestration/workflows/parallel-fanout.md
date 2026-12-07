@@ -45,12 +45,22 @@ flowchart LR
    If open questions remain or the fan-out spans many expensive shards, confirm the shard plan with the user before dispatching.
 
 ### Step 2: Concurrent Worker Dispatch
-Launch all independent shard workers in parallel using `FAST_WORKER_AGENT` / `FAST_WORKER_MODEL_ARGS` (or `CODER_AGENT` / `CODER_MODEL_ARGS` for code-heavy shards), then wait per `WAKEUP_MODE` in `${HARNESS_ADAPTER_FILE}`:
+Every shard receives **only** the explicit skills listed on its row in `brief.md` Section 3 (capability slots such as `code_review`, `adr`, `ui_web`, or concrete installed skill names such as `security-review`; use `NONE` when no extra skill applies).
+For each shard, compile a self-contained spec with `"$HELPER" render-spec` (wiring `executor` + that shard's exact `--skill` list + `output` template + `WRITE_SCOPE`), then launch all independent shard workers in parallel using `FAST_WORKER_AGENT` / `FAST_WORKER_MODEL_ARGS` (or `CODER_AGENT` / `CODER_MODEL_ARGS` for code-heavy shards) and wait per `WAKEUP_MODE` in `${HARNESS_ADAPTER_FILE}`:
 
 ```bash
+SPEC_FILE="$("$HELPER" render-spec "<slug>" "<shard-id>" \
+  --role executor \
+  --skill "<shard-skills-or-NONE>" \
+  --input "brief.md" \
+  --input "tasks/<shard-id>.md" \
+  --output "outputs/<shard-id>.md" \
+  --template output \
+  --constraint "WRITE_SCOPE: <READ_ONLY_PROJECT | disjoint paths>")"
+
 $ORCA_BIN orchestration worker-start \
   --task-title "[Shard: <shard-id>] <Short Objective> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]" \
-  --spec-file "${ROLES_DIR}/executor.md" \
+  --spec-file "$SPEC_FILE" \
   --worktree <current | new-child --base-branch <BASE_BRANCH> --name "fanout/<slug>-<shard-id>"> \
   --agent "$FAST_WORKER_AGENT" $FAST_WORKER_MODEL_ARGS --json
 ```
@@ -66,11 +76,19 @@ As workers complete:
 
 ### Step 4: Grounded Cross-Check & Synthesis (`Critic`)
 Once all shards reach `STATUS: DONE`:
-1. Dispatch **one** `Critic` worker (`WORKER_AGENT` / `WORKER_MODEL_ARGS`) using `roles/critic.md`:
+1. Compile and dispatch **one** `Critic` worker (`WORKER_AGENT` / `WORKER_MODEL_ARGS`) using `critic` + `critic-review` template (pass `--skill code_review` for code/security-audit fan-outs, or omit `--skill` for pure research/doc synthesis):
    ```bash
+   CRITIC_SPEC="$("$HELPER" render-spec "<slug>" "critic" \
+     --role critic \
+     --skill "<code_review-for-code-audits-or-NONE>" \
+     --input "brief.md" \
+     --output "review.md" \
+     --template critic-review \
+     --constraint "READ_ONLY_PROJECT: inspect primary sources and outputs/*.md; synthesize final-report.md if APPROVED")"
+
    $ORCA_BIN orchestration worker-start \
      --task-title "[Critique & Synthesize] <Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]" \
-     --spec-file "${ROLES_DIR}/critic.md" \
+     --spec-file "$CRITIC_SPEC" \
      --worktree current \
      --agent "$WORKER_AGENT" $WORKER_MODEL_ARGS --json
    ```

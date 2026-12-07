@@ -41,12 +41,24 @@ Choose the configured role profile matching the deliverable (on quota exhaustion
 - **Code/Script/Infra heavy:** `CODER_AGENT` / `CODER_MODEL_ARGS` (role key `coder`).
 - **Docs/Analysis/Design heavy:** `WORKER_AGENT` / `WORKER_MODEL_ARGS` (role key `worker`).
 
-Dispatch `Executor` and wait per `WAKEUP_MODE` in `${HARNESS_ADAPTER_FILE}`:
+Explicit per-stage skill wiring:
+- **`execute`:** Pass `adr` *(when drafting an ADR/architecture decision)* plus any exact skill name declared in `brief.md` Section 3 (or `NONE`).
+- **`critic`:** Pass `code_review` *(for script/infra/code deliverables)* and `adr` *(for ADR deliverables)*, or `NONE` for pure prose/data tasks.
+
+Compile and dispatch `Executor` with `"$HELPER" render-spec` (`executor` + assigned skills + `output` template) and wait per `WAKEUP_MODE` in `${HARNESS_ADAPTER_FILE}`:
 
 ```bash
+EXEC_SPEC="$("$HELPER" render-spec "<slug>" "execute" \
+  --role executor \
+  --skill "<assigned-skills-or-NONE>" \
+  --input "brief.md" \
+  --output "outputs/result.md" \
+  --template output \
+  --constraint "WRITE_SCOPE: <paths from brief.md>")"
+
 $ORCA_BIN orchestration worker-start \
   --task-title "Execute: <Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]" \
-  --spec-file "${ROLES_DIR}/executor.md" \
+  --spec-file "$EXEC_SPEC" \
   --worktree <current | new-child --base-branch <BASE_BRANCH> --name "task/<slug>"> \
   --agent "$AGENT" $MODEL_ARGS --json
 ```
@@ -54,12 +66,21 @@ $ORCA_BIN orchestration worker-start \
 When settled, verify `"$HELPER" verify-handoff <task-slug> output "outputs/result.md"`.
 
 ### Step 3: Grounded Verification (`roles/critic.md`)
-Dispatch `Critic` (`WORKER_AGENT` / `WORKER_MODEL_ARGS`) to verify the deliverable against `brief.md` and primary sources:
+Compile and dispatch `Critic` (`WORKER_AGENT` / `WORKER_MODEL_ARGS`) to verify the deliverable against `brief.md` and primary sources:
 
 ```bash
+CRITIC_SPEC="$("$HELPER" render-spec "<slug>" "critic" \
+  --role critic \
+  --skill "<code_review-for-code-or-adr-for-adrs-or-NONE>" \
+  --input "brief.md" \
+  --input "outputs/result.md" \
+  --output "review.md" \
+  --template critic-review \
+  --constraint "READ_ONLY_PROJECT: spot-check cited sources directly")"
+
 $ORCA_BIN orchestration worker-start \
   --task-title "Verify: <Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]" \
-  --spec-file "${ROLES_DIR}/critic.md" \
+  --spec-file "$CRITIC_SPEC" \
   --worktree <same worktree as Executor> \
   --agent "$WORKER_AGENT" $WORKER_MODEL_ARGS --json
 ```

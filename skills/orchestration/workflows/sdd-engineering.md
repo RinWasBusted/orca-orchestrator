@@ -59,14 +59,11 @@ Before starting any downstream stage, run `"$HELPER" verify-handoff <feature-slu
    - Never read full 200+ line source files into persistent Coordinator context.
    - In **`FULL_SDD` / `FAST_DELIVERY` / `REFACTOR`:** Run `"$HELPER" inventory` and inspect deep function bodies using the isolated exploration strategy from `${HARNESS_ADAPTER_FILE}`, returning concise `file:L<start>-L<end>` ranges and **Current-State Invariants**.
    - In **`BUILD_AND_VERIFY`:** Run `"$HELPER" inventory` ONLY (zero deep source reads) and let `Coder` read target files once.
-2. **Compose Capabilities via `REQUIRED_SKILLS` (Zero Hardcoded Domain Rules):**
+2. **Workflow-Owned Per-Stage Skill Routing (Zero Guessing, Zero Bloat):**
    - Populate `PROJECT_RULES` from repo convention files detected by `inventory` (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, etc.) plus any global `POLICY_OVERLAYS`.
-   - Attach only relevant installed skills to `REQUIRED_SKILLS`:
-     - Any project-local `verify-*` skill detected by `inventory` (for runtime/API/UI changes).
-     - `${CAP_UI_MOBILE}` (if React Native/Expo and `UI_IMPACT: true`) or `${CAP_UI_WEB}` / `${CAP_E2E_WEB}` (if Web and `UI_IMPACT: true`).
-     - `${CAP_ADR}` (if architectural impact triggers `ADR_REQUIRED: true` or active ADRs exist).
-     - `${CAP_CODE_REVIEW}` (optional reviewer augmentation if installed).
-   - If a capability is unset (not installed), omit it and proceed cleanly without failing.
+   - Do **not** dump one flat list of every skill onto every worker; use the explicit per-stage `--skill` wiring in the **Steps 2-5** table below so each stage loads only the capabilities it needs (`adr`, `ui_web` / `ui_mobile`, `e2e_web`, `code_review`, project `verify-*`, and `ship` at Gate 2).
+   - Record the resolved stage skills (including any project-local `verify-*` skill detected by `inventory`) in `spec.md` `REQUIRED_SKILLS` for Gate 1 visibility.
+   - `render-spec --skill` resolves each capability slot dynamically via `config.json` and degrades gracefully (`[OPTIONAL - NOT INSTALLED]`) when an optional skill pack is not installed.
 3. **Scoped Checks:** Populate `VERIFICATION_COMMANDS` using `"$HELPER" run-checks all [target_dir]` or the repo's exact scoped test command rather than unrelated full-monorepo suites.
 
 ---
@@ -90,12 +87,20 @@ Before starting any downstream stage, run `"$HELPER" verify-handoff <feature-slu
 
 ### Steps 2-5: Worker Dispatch Pipeline
 
-Launch each worker using this canonical command and wait according to `WAKEUP_MODE` in `${HARNESS_ADAPTER_FILE}`:
+Compile one self-contained worker spec per stage using `"$HELPER" render-spec` (inlining the role contract, stage constraints, resolved `REQUIRED_SKILLS`, and canonical report template from `${TEMPLATES_DIR}/`), then launch and wait according to `WAKEUP_MODE` in `${HARNESS_ADAPTER_FILE}`:
 
 ```bash
+SPEC_FILE="$("$HELPER" render-spec "<slug>" "<stage-id>" \
+  --role "<role>" \
+  --skill "<skills-for-stage>" \
+  --input "<stage-inputs>" \
+  --output "<output-file>" \
+  --template "<report-template>" \
+  --constraint "<stage-constraints>")"
+
 $ORCA_BIN orchestration worker-start \
   --task-title "<Task Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]" \
-  --spec-file "${ROLES_DIR}/<playbook>.md" \
+  --spec-file "$SPEC_FILE" \
   --worktree <worktree_args> \
   --agent "$AGENT" $MODEL_ARGS --json
 ```
@@ -105,12 +110,12 @@ $ORCA_BIN orchestration worker-start \
 - On quota/rate-limit exhaustion before handoff is written, query `"$HELPER" role-chain <role>` (`tester_red`, `sdd_coder`, `tester`, `reviewer`), release the stalled dispatch while **keeping `<worktree_handle>`** and **without incrementing `fix_round`**, and re-launch on the next tier in the chain.
 - Update `<coder_dispatch_id>` when re-launching Coder, and escalate to the user if all configured tiers exhaust quota.
 
-| Step | Role & Stage | Config Role Key | `--task-title` Prefix | `--spec-file` | `--worktree` Arguments | Post-Turn Coordinator Verification |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Step 2** | **Tester P1 (Blind Red)** *(Only in `FULL_SDD`)* | `tester_red` | `[Phase 1: Red] Test: <Name>` | `roles/tester.md` | `new-child --base-branch <BASE_BRANCH> --name "feat/<slug>"` | Record `<worktree_handle>` and verify `"$HELPER" verify-handoff <slug> red`. |
-| **Step 3** | **Coder** | `sdd_coder` | `Implement: <Name>` | `roles/coder.md` | `"<worktree_handle>"` *(or `new-child --base-branch <BASE_BRANCH> --name "feat/<slug>"` if Step 2 was skipped)* | Record `<worktree_handle>` & `<coder_dispatch_id>`, verify `coder` handoff. *(In `REFACTOR` or `BUILD_AND_VERIFY` with `UI_IMPACT: false`, Coordinator may jump directly to Step 5 if scoped checks pass and all ACs are covered).* |
-| **Step 4** | **Tester P2 (Verify)** | `tester` | `[Phase 2: Verify] Test: <Name>` | `roles/tester.md` | `"<worktree_handle>"` | Verify `tester-p2` handoff. **Fast-Fail:** If `STATUS: FAIL`, jump to **Step 6**; if `STATUS: PASS`, go to **Step 5**. |
-| **Step 5** | **Reviewer (Audit)** | `reviewer` | `Review: <Name>` | `roles/reviewer.md` | `"<worktree_handle>"` | Verify `reviewer` handoff. If `VERDICT: SHIP`, jump to **Step 7**; otherwise go to **Step 6**. |
+| Step | Stage (`stage-id`) | Config Role | `--role` / `--template` | `--output` | Explicit `--skill` Wiring & Key `--constraint` | `--worktree` Arguments | Post-Turn Verification |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Step 2** | **Tester P1** (`tester-red`, `FULL_SDD` only) | `tester_red` | `tester` / `red-test-baseline` | `red-test-baseline.md` | **Skills:** `adr` *(if `ADR_REQUIRED: true`)*, else `NONE`. **Constraint:** `BLIND_RED: read only spec.md, ADRs, and contracts` | `new-child --base-branch <BASE_BRANCH> --name "feat/<slug>"` | Record `<worktree_handle>`, verify `red`. |
+| **Step 3** | **Coder** (`coder`) | `sdd_coder` | `coder` / `changes` | `changes.md` | **Skills:** `adr` *(if `ADR_REQUIRED: true`)*; `ui_web` or `ui_mobile` *(if `UI_IMPACT: true`)*. **Constraint:** `ANTI_TAMPER: never edit Phase 1 tests` *(if `FULL_SDD`)* | `"<worktree_handle>"` *(or `new-child` if Step 2 skipped)* | Record `<worktree_handle>` & `<coder_dispatch_id>`, verify `coder`. *(May jump to Step 5 in `REFACTOR` / `BUILD_AND_VERIFY` with `UI_IMPACT: false` if checks pass).* |
+| **Step 4** | **Tester P2** (`tester-verify`) | `tester` | `tester` / `test-results` | `test-results.md` | **Skills:** project `verify-*` *(if detected)*; `ui_web` or `ui_mobile` + `e2e_web` *(if `UI_IMPACT: true`)*. **Constraint:** run `anti-tamper` first *(if `FULL_SDD`)* | `"<worktree_handle>"` | Verify `tester-p2`. **Fast-Fail:** `FAIL` -> **Step 6**; `PASS` -> **Step 5**. |
+| **Step 5** | **Reviewer** (`reviewer`) | `reviewer` | `reviewer` / `review` | `review.md` | **Skills:** `code_review`; `adr` *(if `ADR_REQUIRED: true`)*. **Constraint:** `READ_ONLY: never modify repo files` | `"<worktree_handle>"` | Verify `reviewer`. `SHIP` -> **Step 7**; otherwise **Step 6**. |
 
 ### Step 6: Smart Capped Fix Loop (Max `${MAX_FIX_ROUNDS}` Rounds)
 Triggered when Tester Phase 2 reports `STATUS: FAIL` OR Reviewer issues `NEEDS WORK` / `BLOCK`:

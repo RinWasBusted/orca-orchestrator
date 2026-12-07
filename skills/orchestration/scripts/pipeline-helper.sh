@@ -2114,6 +2114,287 @@ case "$cmd" in
     esac
     ;;
 
+  render-spec)
+    slug="${1:?Usage: pipeline-helper.sh render-spec <slug> <stage-id> [--role <name|path>] [--template <name|path>] [--output <path>] [--input <path>]... [--skill <cap|path>]... [--constraint <text>]... [--note <text>]... [--out-spec <path>]}"
+    stage_id="${2:?Usage: pipeline-helper.sh render-spec <slug> <stage-id> [options]}"
+    shift 2 || true
+
+    role_spec=""
+    template_spec=""
+    output_spec=""
+    out_spec_path=""
+    inputs=()
+    skills_raw=()
+    constraints=()
+    notes=()
+
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --role)
+          [[ $# -ge 2 ]] || { echo "[HALT] Missing value after --role" >&2; exit 1; }
+          role_spec="$2"; shift 2 ;;
+        --role=*)
+          role_spec="${1#--role=}"; shift ;;
+        --template)
+          [[ $# -ge 2 ]] || { echo "[HALT] Missing value after --template" >&2; exit 1; }
+          template_spec="$2"; shift 2 ;;
+        --template=*)
+          template_spec="${1#--template=}"; shift ;;
+        --output)
+          [[ $# -ge 2 ]] || { echo "[HALT] Missing value after --output" >&2; exit 1; }
+          output_spec="$2"; shift 2 ;;
+        --output=*)
+          output_spec="${1#--output=}"; shift ;;
+        --input)
+          [[ $# -ge 2 ]] || { echo "[HALT] Missing value after --input" >&2; exit 1; }
+          inputs+=("$2"); shift 2 ;;
+        --input=*)
+          inputs+=("${1#--input=}"); shift ;;
+        --skill)
+          [[ $# -ge 2 ]] || { echo "[HALT] Missing value after --skill" >&2; exit 1; }
+          skills_raw+=("$2"); shift 2 ;;
+        --skill=*)
+          skills_raw+=("${1#--skill=}"); shift ;;
+        --constraint)
+          [[ $# -ge 2 ]] || { echo "[HALT] Missing value after --constraint" >&2; exit 1; }
+          constraints+=("$2"); shift 2 ;;
+        --constraint=*)
+          constraints+=("${1#--constraint=}"); shift ;;
+        --note)
+          [[ $# -ge 2 ]] || { echo "[HALT] Missing value after --note" >&2; exit 1; }
+          notes+=("$2"); shift 2 ;;
+        --note=*)
+          notes+=("${1#--note=}"); shift ;;
+        --out-spec)
+          [[ $# -ge 2 ]] || { echo "[HALT] Missing value after --out-spec" >&2; exit 1; }
+          out_spec_path="$2"; shift 2 ;;
+        --out-spec=*)
+          out_spec_path="${1#--out-spec=}"; shift ;;
+        *)
+          echo "[HALT] Unknown option for render-spec: $1" >&2
+          exit 1 ;;
+      esac
+    done
+
+    safe_stage="${stage_id//[^a-zA-Z0-9._-]/_}"
+    if [[ -z "$safe_stage" || "$safe_stage" == "." || "$safe_stage" == ".." ]]; then
+      echo "[HALT] Invalid stage-id for render-spec: ${stage_id}" >&2
+      exit 1
+    fi
+
+    main_root="$(resolve_main_root)"
+    pbase="$(resolve_pipeline_base "$main_root")"
+    pdir="${pbase}/${slug}"
+    mkdir -p "${pdir}/tasks" "${pdir}/outputs"
+
+    role_file=""
+    if [[ -n "$role_spec" ]]; then
+      expanded_role="$(expand_tilde "$role_spec")"
+      if [[ -f "${SKILL_DIR}/roles/${role_spec}.md" ]]; then
+        role_file="${SKILL_DIR}/roles/${role_spec}.md"
+      elif [[ -f "${SKILL_DIR}/roles/${role_spec}" ]]; then
+        role_file="${SKILL_DIR}/roles/${role_spec}"
+      elif [[ -f "$expanded_role" ]]; then
+        role_file="$expanded_role"
+      else
+        custom_prompt="$(run_json_helper get "custom_roles.${role_spec}.prompt" "" 2>/dev/null || true)"
+        custom_prompt="$(expand_tilde "$custom_prompt")"
+        if [[ -n "$custom_prompt" && -f "$custom_prompt" ]]; then
+          role_file="$custom_prompt"
+        else
+          echo "[HALT] Role file not found for --role '${role_spec}'" >&2
+          exit 1
+        fi
+      fi
+    fi
+
+    template_file=""
+    if [[ -n "$template_spec" ]]; then
+      expanded_tpl="$(expand_tilde "$template_spec")"
+      if [[ -f "${SKILL_DIR}/templates/${template_spec}-template.md" ]]; then
+        template_file="${SKILL_DIR}/templates/${template_spec}-template.md"
+      elif [[ -f "${SKILL_DIR}/templates/${template_spec}.md" ]]; then
+        template_file="${SKILL_DIR}/templates/${template_spec}.md"
+      elif [[ -f "${SKILL_DIR}/templates/${template_spec}" ]]; then
+        template_file="${SKILL_DIR}/templates/${template_spec}"
+      elif [[ -f "$expanded_tpl" ]]; then
+        template_file="$expanded_tpl"
+      else
+        echo "[HALT] Report template not found for --template '${template_spec}'" >&2
+        exit 1
+      fi
+    fi
+
+    resolved_output=""
+    if [[ -n "$output_spec" ]]; then
+      expanded_out="$(expand_tilde "$output_spec")"
+      if [[ "$expanded_out" == /* ]]; then
+        resolved_output="$expanded_out"
+      else
+        resolved_output="${pdir}/${expanded_out}"
+      fi
+    fi
+
+    resolved_inputs=()
+    if (( ${#inputs[@]} > 0 )); then
+      for raw_in in "${inputs[@]}"; do
+        IFS=',' read -r -a split_ins <<< "$raw_in"
+        for item in "${split_ins[@]}"; do
+          item="${item#"${item%%[![:space:]]*}"}"
+          item="${item%"${item##*[![:space:]]}"}"
+          [[ -n "$item" ]] || continue
+          item_exp="$(expand_tilde "$item")"
+          if [[ "$item_exp" == /* ]]; then
+            resolved_inputs+=("$item_exp")
+          elif [[ -e "${pdir}/${item_exp}" || "$item_exp" == outputs/* || "$item_exp" == tasks/* || "$item_exp" == spec.md || "$item_exp" == brief.md || "$item_exp" == changes.md || "$item_exp" == test-results.md || "$item_exp" == review.md || "$item_exp" == red-test-baseline.md ]]; then
+            resolved_inputs+=("${pdir}/${item_exp}")
+          else
+            resolved_inputs+=("$item_exp")
+          fi
+        done
+      done
+    fi
+
+    resolved_skills=()
+    seen_skills=()
+    if (( ${#skills_raw[@]} > 0 )); then
+      for raw_sk in "${skills_raw[@]}"; do
+        IFS=',' read -r -a split_sks <<< "$raw_sk"
+        for item in "${split_sks[@]}"; do
+          item="${item#"${item%%[![:space:]]*}"}"
+          item="${item%"${item##*[![:space:]]}"}"
+          [[ -n "$item" ]] || continue
+          lower_item="$(printf "%s" "$item" | tr '[:upper:]' '[:lower:]')"
+          [[ "$lower_item" == "none" ]] && continue
+          item_exp="$(expand_tilde "$item")"
+          sk_entry=""
+          sk_key=""
+          if [[ -f "$item_exp" ]]; then
+            sk_key="$item_exp"
+            sk_entry="\`${item_exp}\` (read in full before substantive work)"
+          else
+            cap_path="$(run_json_helper capability "$item" 2>/dev/null || true)"
+            if [[ -n "$cap_path" && -f "$cap_path" ]]; then
+              sk_key="$cap_path"
+              sk_entry="\`${cap_path}\` (resolved from \`${item}\`; read in full before substantive work)"
+            else
+              sk_key="missing:${item}"
+              sk_entry="\`${item}\` [OPTIONAL - NOT INSTALLED] (degrade gracefully using the stage and role contract below)"
+            fi
+          fi
+          dup=0
+          if (( ${#seen_skills[@]} > 0 )); then
+            for prev in "${seen_skills[@]}"; do
+              if [[ "$prev" == "$sk_key" ]]; then
+                dup=1; break
+              fi
+            done
+          fi
+          if (( dup == 0 )); then
+            seen_skills+=("$sk_key")
+            resolved_skills+=("$sk_entry")
+          fi
+        done
+      done
+    fi
+
+    if [[ -n "$out_spec_path" ]]; then
+      out_spec_path="$(expand_tilde "$out_spec_path")"
+      mkdir -p "$(dirname "$out_spec_path")"
+    else
+      out_spec_path="${pdir}/tasks/${safe_stage}-spec.md"
+    fi
+
+    {
+      echo "# Compiled Worker Spec: ${stage_id}"
+      echo ""
+      echo "## Stage Dispatch Contract"
+      echo "- **PIPELINE_DIR:** \`${pdir}\`"
+      echo "- **HELPER:** \`${SCRIPT_DIR}/pipeline-helper.sh\`"
+      echo "- **STAGE_ID:** \`${stage_id}\`"
+      if [[ -n "$role_spec" ]]; then
+        echo "- **ROLE:** \`${role_spec}\`"
+      fi
+      if [[ -n "$resolved_output" ]]; then
+        echo "- **OUTPUT_DELIVERABLE_PATH:** \`${resolved_output}\`"
+      fi
+      if [[ -n "$template_file" ]]; then
+        echo "- **REPORT_TEMPLATE:** \`${template_file}\` (inlined below)"
+      fi
+      echo ""
+      echo "Run once at session start to bootstrap the worktree and load configuration:"
+      echo '```bash'
+      echo "HELPER=\"${SCRIPT_DIR}/pipeline-helper.sh\""
+      echo 'eval "$("$HELPER" resolve "'"${slug}"'")"'
+      echo 'eval "$("$HELPER" config-env)"'
+      echo '```'
+
+      if (( ${#constraints[@]} > 0 )); then
+        echo ""
+        echo "### Stage Constraints (Non-Negotiable)"
+        for c in "${constraints[@]}"; do
+          echo "- ${c}"
+        done
+      fi
+
+      if (( ${#resolved_inputs[@]} > 0 )); then
+        echo ""
+        echo "### Inputs to Read"
+        for inp in "${resolved_inputs[@]}"; do
+          echo "- \`${inp}\`"
+        done
+      fi
+
+      if (( ${#resolved_skills[@]} > 0 )); then
+        echo ""
+        echo "### Assigned Skills"
+        for sk in "${resolved_skills[@]}"; do
+          echo "- ${sk}"
+        done
+      fi
+
+      if (( ${#notes[@]} > 0 )); then
+        echo ""
+        echo "### Stage Notes"
+        for n in "${notes[@]}"; do
+          echo "- ${n}"
+        done
+      fi
+
+      if [[ -n "$role_file" ]]; then
+        echo ""
+        echo "---"
+        echo ""
+        cat "$role_file"
+      fi
+
+      if [[ -n "$template_file" ]]; then
+        echo ""
+        echo "---"
+        echo ""
+        if [[ -n "$resolved_output" ]]; then
+          echo "## Required Output Report Template (Write to \`${resolved_output}\`)"
+        else
+          echo "## Required Output Report Template"
+        fi
+        echo ""
+        echo "Use this exact frontmatter and section structure so \`verify-handoff\` passes cleanly:"
+        echo ""
+        if grep -q '```' "$template_file" 2>/dev/null; then
+          echo '````markdown'
+          cat "$template_file"
+          echo '````'
+        else
+          echo '```markdown'
+          cat "$template_file"
+          echo '```'
+        fi
+      fi
+    } > "$out_spec_path"
+
+    printf "%s\n" "$out_spec_path"
+    ;;
+
   run-checks)
     check_type="all"
     target_dir=""
@@ -2176,6 +2457,7 @@ Commands:
   inventory                                                Auto-detect repo base branch, PR provider, rules, stacks & capabilities
   verify-handoff <slug> <spec|brief|red|coder|tester-p2|reviewer|output|anti-tamper>
                                                            Verify handoffs (YAML frontmatter or legacy Line-1) & anti-tamper
+  render-spec <slug> <stage-id> [options]                  Compile a self-contained worker spec (role + skills + constraints + report template)
   run-checks [all|test|typecheck|lint|build] [target_dir] [--cmd "<cmd>"]
                                                            Run scoped polyglot checks with isolated per-run logs
 EOF

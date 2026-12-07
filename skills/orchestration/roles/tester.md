@@ -44,23 +44,7 @@ Enforce **Spec-First Fail-to-Pass TDD** (in `FULL_SDD`) and independently verify
    - Confirm tests FAIL for expected pre-implementation reasons (`NotImplemented`, missing export, old behavior), never syntax or broken-import errors.
 3. **Commit (When `AUTO_COMMIT` is `true`) & Write `red-test-baseline.md`:**
    - Stage only the authored test/fixture files and commit (following `COMMIT_STYLE`).
-   - Write `${PIPELINE_DIR}/red-test-baseline.md` using YAML frontmatter (or legacy Line-1 `STATUS: RED_VERIFIED`):
-     ```markdown
-     ---
-     status: RED_VERIFIED | RED_SKIPPED
-     timestamp: <ISO-8601>
-     red_commit: <short-commit-hash>
-     ---
-
-     ## 1. AC-to-Test Mapping (Pre-Implementation)
-     - AC 1: `<test-file>:<test-name>` - Expected RED failure observed
-
-     ## 2. Red Execution Evidence
-     - Command: `<scoped-test-command>`
-     - Result: Failed as expected before implementation (`<1-line failure reason>`)
-     - Pre-existing Baseline Failures Observed: `NONE | <unrelated failing base tests>`
-     - Deferred to Phase 2 (Runtime/UI): <E2E / Visual / Smoke | None>
-     ```
+   - Write `${PIPELINE_DIR}/red-test-baseline.md` following [red-test-baseline-template.md](../templates/red-test-baseline-template.md) (`status: RED_VERIFIED | RED_SKIPPED`, `red_commit`, AC-to-Test mapping, and execution evidence - inlined below when dispatched via `render-spec`, or read from `${TEMPLATES_DIR}/red-test-baseline-template.md`).
 
 ---
 
@@ -85,29 +69,5 @@ Enforce **Spec-First Fail-to-Pass TDD** (in `FULL_SDD`) and independently verify
 
 ## 5. Phase 2 Output Deliverable (`${PIPELINE_DIR}/test-results.md`)
 
-```markdown
----
-status: PASS | FAIL
-timestamp: <ISO-8601>
-red_commit: <short-commit-hash | N/A>
-test_commit: <short-commit-hash | N/A>
-red_to_green: VERIFIED | SKIPPED | TAMPERED
----
-
-## 1. Acceptance Criteria & Entrypoint Coverage Matrix
-- [PASS/FAIL] AC 1 / Entrypoint: <Description> - Verified by `<test-file>:<test-name>`
-
-## 2. Test Suite Execution Summary
-- Phase 1 Test Integrity (Untouched by Coder): <PASS | FAIL | N/A>
-- Scoped Unit/Integration Tests: `<Command> -> X passed, Y failed`
-- E2E / Attached Verification Harness: `<Summary & evidence paths | N/A>`
-- Typecheck / Lint / Build: `<PASS | FAIL | N/A>`
-- Pre-existing Baseline Issues (Out of Scope): `NONE | <inherited or newly documented>`
-
-## 3. Runtime & UI Verification Evidence (If Applicable)
-- Runtime / Smoke Check: `<PASS | FAIL | N/A>`
-- Visual / Screenshot Inspection (`${PIPELINE_DIR}/screenshots/`): `<PASS | FAIL | N/A>`
-
-## 4. Actionable Failure Diagnostics (If status: FAIL)
-- **Failure 1:** `<file:line>` - Expected `<X>`, received `<Y>`. Root cause: <concise diagnosis for Coder>.
-```
+Write `${PIPELINE_DIR}/test-results.md` using the canonical [test-results-template.md](../templates/test-results-template.md) (`status: PASS | FAIL`, `red_commit`, `test_commit`, `red_to_green: VERIFIED | SKIPPED | TAMPERED`).
+When dispatched via `render-spec`, the exact template is inlined in the **Required Output Report Template** section below; otherwise read `${TEMPLATES_DIR}/test-results-template.md`.

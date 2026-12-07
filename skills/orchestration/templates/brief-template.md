@@ -25,10 +25,10 @@
 ## 3. Task / Shard Decomposition & File-Ownership (`WRITE_SCOPE`)
 <!-- Every worker must have an explicit OUTPUT_PATH and non-overlapping WRITE_SCOPE when sharing a workspace. -->
 
-| Task / Shard ID | Role | Workspace (`current` / `new-child`) | Allowed `WRITE_SCOPE` | `OUTPUT_PATH` | Dependencies |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `<shard-1>` | `executor` | `current` | `READ_ONLY_PROJECT` | `<pipeline-dir>/outputs/shard-1.md` | `NONE` |
-| `<critic-1>` | `critic` | `current` | `READ_ONLY_PROJECT` | `<pipeline-dir>/review.md` | `shard-1` |
+| Task / Shard ID | Role | Skills (`--skill`) | Workspace (`current` / `new-child`) | Allowed `WRITE_SCOPE` | `OUTPUT_PATH` | Dependencies |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `<shard-1>` | `executor` | `NONE` | `current` | `READ_ONLY_PROJECT` | `<pipeline-dir>/outputs/shard-1.md` | `NONE` |
+| `<critic-1>` | `critic` | `code_review \| NONE` | `current` | `READ_ONLY_PROJECT` | `<pipeline-dir>/review.md` | `shard-1` |
 
 ---
 
