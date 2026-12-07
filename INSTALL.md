@@ -16,21 +16,21 @@ Run:
 git --version
 orca --version 2>/dev/null || orca-ide --version 2>/dev/null
 ```
-- `git` (2.15+ for worktrees) is required.
+- `git` (2.15+ for worktrees) and `node` or `python3` (for JSON config parsing) are required.
 - Orca runtime CLI (`orca` or `orca-ide` on Linux) is required for launching supervised workers (`worker-start`).
 
 ### 2. Install the Skills
 
 Choose one installation mode:
 
-- **Option A: Installer script (Recommended - supports presets and symlinks):**
+- **Option A: Installer script (Recommended - supports symlinks and multi-harness targeting):**
   ```bash
   git clone https://github.com/RinWasBusted/orca-orchestrator.git
   cd orca-orchestrator
   ./scripts/install.sh --target auto
   ```
   Pass `--symlink` if you want `git pull` updates to apply immediately across installed harnesses.
-  Pass `--orchestration-only` to skip `pr-review` and `rn-testing`.
+  Pass `--orchestration-only` to install only `orchestration` without the standalone sibling skills (`setup`, `adr`, `ui-verify`, `ship`, `pr-review`, `rn-testing`).
 
 - **Option B: Universal Skills CLI (`npx skills`):**
   ```bash
@@ -43,37 +43,27 @@ Choose one installation mode:
   claude plugin install orca-orchestrator@rinwasbusted
   ```
 
-### 3. Select Your Agent Profile Preset
+### 3. Generate Your Global Config (`/setup`)
 
-Skip if you want the default Antigravity + Codex + Claude asymmetric profile (`skills/orchestration/config/profiles.env`).
-
-Otherwise, ask the user which coding CLIs they have authenticated in Orca (`codex`, `claude`, `antigravity`, `cursor`, `opencode`), then install the matching preset to `~/.config/orca-orchestrator/profiles.env`:
-
-```bash
-# Examples:
-./scripts/install.sh --preset codex-claude
-# or:
-./scripts/install.sh --preset claude-only
-# or:
-./scripts/install.sh --preset codex-only
-# or:
-./scripts/install.sh --preset cursor-mixed
-```
-
-For per-repository overrides without touching global settings, copy a preset into `<project-root>/.orca-orchestrator.env` (already ignored by `.gitignore` in typical setups, or add it to `.git/info/exclude`).
+Invoke the standalone **`setup`** skill ([skills/setup/SKILL.md](./skills/setup/SKILL.md)) inside your AI harness.
+It will:
+1. Run a secret-safe system probe (OS, Orca CLI binary, installed AI worker CLIs, PR CLIs, and installed skills across standard skill directories).
+2. Recommend role profiles, quota fallback order, and an autonomy preset for your confirmation.
+3. Write `~/.config/orchestration/config.json` (validated against [config.schema.json](./skills/orchestration/schemas/config.schema.json)) outside the skill folder so future skill updates never overwrite your settings.
 
 ### 4. Run Doctor Diagnostics
 
 Execute the helper's built-in diagnostics:
 
 ```bash
-~/.agents/skills/orchestration/scripts/pipeline-helper.sh doctor
+./skills/orchestration/scripts/pipeline-helper.sh doctor
 ```
 
 Confirm:
 - `git` passes `[OK]`.
-- `Orca CLI` resolves (`orca` or `orca-ide`).
-- At least one configured worker agent from `ACTIVE_PROFILE_SOURCES` is available in Orca.
+- `~/.config/orchestration/config.json` parses cleanly.
+- Runtime CLI (`orca` or `orca-ide`) and your configured worker agent CLIs resolve on `PATH`.
+- Installed capability skills (`setup`, `adr`, `ui_web`, `ui_mobile`, `ship`, `code_review`) resolve cleanly.
 
 ### 5. First Run
 

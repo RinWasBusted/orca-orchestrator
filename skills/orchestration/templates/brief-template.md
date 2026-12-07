@@ -1,10 +1,11 @@
 # Orchestration Brief: <Short Task Title>
 
 - **TASK_SLUG:** `<task-slug>`
-- **SHARED_PIPELINE_PATH:** `<absolute-path-to-main-root>/.pipeline/<task-slug>`
+- **SHARED_PIPELINE_PATH:** `<absolute-pipeline-dir>`
 - **WORKFLOW_MODE:** `PARALLEL_FANOUT | PRODUCE_AND_VERIFY | CUSTOM_DAG`
 - **WORKSPACE_MODE:** `current | new-child` <!-- Use 'current' only for read-only shards or strictly disjoint WRITE_SCOPE; use 'new-child' for overlapping code edits -->
 - **GIT_COMMIT_REQUIRED:** `false | true`
+- **REQUIRED_SKILLS:** `<comma-separated resolved capability skill paths | NONE>`
 - **VERIFICATION_COMMANDS:** `NONE | <custom scoped check command returning countable output>`
 
 ---
@@ -26,8 +27,8 @@
 
 | Task / Shard ID | Role | Workspace (`current` / `new-child`) | Allowed `WRITE_SCOPE` | `OUTPUT_PATH` | Dependencies |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `<shard-1>` | `executor` | `current` | `READ_ONLY_PROJECT` | `.pipeline/<task-slug>/outputs/shard-1.md` | `NONE` |
-| `<critic-1>` | `critic` | `current` | `READ_ONLY_PROJECT` | `.pipeline/<task-slug>/review.md` | `shard-1` |
+| `<shard-1>` | `executor` | `current` | `READ_ONLY_PROJECT` | `<pipeline-dir>/outputs/shard-1.md` | `NONE` |
+| `<critic-1>` | `critic` | `current` | `READ_ONLY_PROJECT` | `<pipeline-dir>/review.md` | `shard-1` |
 
 ---
 

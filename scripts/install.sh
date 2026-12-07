@@ -1,19 +1,15 @@
 #!/usr/bin/env bash
 # Cross-platform installer for orca-orchestrator across agent harnesses.
 # Supports universal (.agents/skills), Claude Code, Codex CLI, Antigravity, and Cursor,
-# plus optional companion skills and role-profile preset installation.
+# installing the modular orchestration core plus standalone sibling skills.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKILLS_SRC="${REPO_ROOT}/skills"
-PRESETS_DIR="${SKILLS_SRC}/orchestration/config/presets"
-USER_CFG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/orca-orchestrator"
-USER_PROFILES="${USER_CFG_DIR}/profiles.env"
 
 TARGET="auto"
 LOCAL_MODE=0
 SYMLINK_MODE=0
-PRESET=""
 INCLUDE_COMPANIONS=1
 DRY_RUN=0
 
@@ -26,9 +22,7 @@ Options:
                          (default: auto - installs to universal ~/.agents/skills plus detected agents)
   --local                Install into the current working directory instead of \$HOME
   --symlink              Symlink skill folders instead of copying (great for git pull updates)
-  --preset <name>        Install role profile preset to ~/.config/orca-orchestrator/profiles.env
-                         Available: antigravity-codex-claude, codex-claude, claude-only, codex-only, cursor-mixed
-  --orchestration-only   Install only the flagship 'orchestration' skill (skip pr-review and rn-testing)
+  --orchestration-only   Install only the core 'orchestration' skill (skip setup, adr, ui-verify, ship, pr-review, rn-testing)
   --dry-run              Show what would be installed without writing files
   -h, --help             Show this help message
 EOF
@@ -50,14 +44,6 @@ while [[ $# -gt 0 ]]; do
       ;;
     --symlink)
       SYMLINK_MODE=1
-      shift
-      ;;
-    --preset)
-      PRESET="${2:?Missing argument for --preset}"
-      shift 2
-      ;;
-    --preset=*)
-      PRESET="${1#--preset=}"
       shift
       ;;
     --orchestration-only)
@@ -163,7 +149,7 @@ install_skill() {
 
 SKILLS_TO_INSTALL=("orchestration")
 if (( INCLUDE_COMPANIONS == 1 )); then
-  SKILLS_TO_INSTALL+=("pr-review" "rn-testing")
+  SKILLS_TO_INSTALL+=("setup" "adr" "ui-verify" "ship" "pr-review" "rn-testing")
 fi
 
 while IFS= read -r dest_dir; do
@@ -173,24 +159,9 @@ while IFS= read -r dest_dir; do
   done
 done < <(resolve_dest_dirs)
 
-if [[ -n "$PRESET" ]]; then
-  preset_file="${PRESETS_DIR}/${PRESET}.env"
-  if [[ ! -f "$preset_file" ]]; then
-    echo "[ERROR] Unknown preset '${PRESET}'. Available presets:" >&2
-    ls -1 "$PRESETS_DIR" | sed 's/\.env$//' >&2
-    exit 1
-  fi
-  if (( DRY_RUN == 1 )); then
-    echo "[DRY-RUN] write preset '${PRESET}' -> ${USER_PROFILES}"
-  else
-    mkdir -p "$USER_CFG_DIR"
-    cp -p "$preset_file" "$USER_PROFILES"
-    echo "[CONFIG] Applied preset '${PRESET}' -> ${USER_PROFILES}"
-  fi
-fi
-
 if (( DRY_RUN == 0 )); then
   echo ""
-  echo "Done. Run the doctor check to verify your environment:"
-  echo "  ${SKILLS_SRC}/orchestration/scripts/pipeline-helper.sh doctor"
+  echo "Done. Next steps:"
+  echo "  1. Run the standalone /setup skill in your AI harness to generate ~/.config/orchestration/config.json"
+  echo "  2. Verify health anytime with: ${SKILLS_SRC}/orchestration/scripts/pipeline-helper.sh doctor"
 fi

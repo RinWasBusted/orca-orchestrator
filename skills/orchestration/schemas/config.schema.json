@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "orchestration.config.schema.json",
+  "title": "Orchestration Framework Global Config",
+  "description": "User-level configuration for the modular orchestration skill framework (~/.config/orchestration/config.json).",
+  "type": "object",
+  "required": ["version", "harness", "runtime", "profiles", "roles"],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "harness": {
+      "type": "object",
+      "description": "Coordinator AI harness capabilities and runtime behavior.",
+      "required": ["name", "wakeup_mode"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Coordinator harness identifier (e.g. antigravity, claude-code, codex, cursor, opencode, generic)."
+        },
+        "wakeup_mode": {
+          "type": "string",
+          "enum": ["reactive", "poll", "manual"],
+          "default": "reactive",
+          "description": "How the Coordinator waits for background workers."
+        },
+        "poll_interval_sec": {
+          "type": "integer",
+          "minimum": 5,
+          "default": 15
+        },
+        "adapter": {
+          "type": "string",
+          "default": "generic",
+          "description": "Adapter filename stem under orchestration/adapters/ (e.g. antigravity, generic) or an absolute path to a custom adapter .md file."
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "description": "Multi-agent execution runtime CLI.",
+      "required": ["backend", "cli_command"],
+      "properties": {
+        "backend": {
+          "type": "string",
+          "default": "orca"
+        },
+        "cli_command": {
+          "type": "string",
+          "default": "auto",
+          "description": "Executable name/path (e.g. 'auto', 'orca-ide', 'orca', or full path)."
+        }
+      }
+    },
+    "pipeline": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string",
+          "default": ".pipeline",
+          "description": "Relative directory inside MAIN_ROOT (e.g. '.pipeline') or an absolute path outside the repo (e.g. '~/.cache/orchestration/pipelines')."
+        }
+      }
+    },
+    "profiles": {
+      "type": "object",
+      "description": "Named agent + model argument profiles. Model IDs live here and never in workflow markdown.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["agent"],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "Worker CLI agent name recognized by runtime (e.g. codex, claude, antigravity, gemini, opencode)."
+          },
+          "args": {
+            "type": "string",
+            "default": "",
+            "description": "Extra CLI flags passed to worker-start (e.g. '--model ... --effort high')."
+          }
+        }
+      }
+    },
+    "roles": {
+      "type": "object",
+      "description": "Maps logical orchestration roles to primary profile and ordered quota fallback profiles.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["profile"],
+        "properties": {
+          "profile": {
+            "type": "string"
+          },
+          "fallback": {
+            "type": "array",
+            "items": { "type": "string" },
+            "default": []
+          }
+        }
+      }
+    },
+    "workflow": {
+      "type": "object",
+      "properties": {
+        "default_sdd_mode": {
+          "type": "string",
+          "enum": ["FULL_SDD", "FAST_DELIVERY", "BUILD_AND_VERIFY", "REFACTOR"],
+          "default": "FULL_SDD"
+        },
+        "max_fix_rounds": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 2
+        },
+        "gates": {
+          "type": "object",
+          "properties": {
+            "gate1": {
+              "type": "string",
+              "enum": ["require_approval", "auto_if_no_open_questions"],
+              "default": "require_approval"
+            },
+            "gate2": {
+              "type": "string",
+              "enum": ["require_approval", "auto_if_ship"],
+              "default": "require_approval"
+            }
+          }
+        },
+        "allow_coordinator_hotfix": {
+          "type": "boolean",
+          "default": false
+        },
+        "strict_evidence": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "git": {
+      "type": "object",
+      "properties": {
+        "pr_provider": {
+          "type": "string",
+          "enum": ["auto", "github", "gitlab", "bitbucket", "none"],
+          "default": "auto"
+        },
+        "auto_commit": {
+          "type": "boolean",
+          "default": true
+        },
+        "commit_style": {
+          "type": "string",
+          "enum": ["conventional", "repo", "freeform"],
+          "default": "conventional"
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "description": "Maps logical capability hooks to standalone skill SKILL.md paths (tilde-expanded). Omit or set null if not installed.",
+      "additionalProperties": {
+        "type": ["string", "null"]
+      }
+    },
+    "skill_search_roots": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": [
+        "~/.gemini/config/skills",
+        "~/.agents/skills",
+        "~/.claude/skills",
+        "~/.codex/skills"
+      ]
+    },
+    "policy_overlays": {
+      "type": "array",
+      "description": "Optional global markdown policy files automatically attached to workers.",
+      "items": { "type": "string" },
+      "default": []
+    },
+    "custom_roles": {
+      "type": "object",
+      "description": "Optional user-defined worker roles registered as { prompt, profile, fallback }.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["prompt", "profile"],
+        "properties": {
+          "prompt": { "type": "string" },
+          "profile": { "type": "string" },
+          "fallback": {
+            "type": "array",
+            "items": { "type": "string" },
+            "default": []
+          }
+        }
+      }
+    },
+    "repo_overrides": {
+      "type": "object",
+      "description": "Optional per-repo overrides keyed by absolute repo path (no files needed inside repos).",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "base_branch": { "type": "string" },
+          "check_cmd": { "type": "string" },
+          "worktree_setup_cmd": { "type": "string" },
+          "screenshots_required": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

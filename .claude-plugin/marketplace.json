@@ -4,12 +4,12 @@
     "name": "Pham Hoang Thai",
     "url": "https://github.com/RinWasBusted"
   },
-  "description": "Orca Multi-Agent Orchestrator and optional engineering companion skills.",
+  "description": "Modular Orca Multi-Agent Orchestrator and standalone engineering framework skills.",
   "plugins": [
     {
       "name": "orca-orchestrator",
       "source": "./",
-      "description": "Harness-portable Orca multi-agent SDLC & DAG orchestrator with Explore-grounded specs, Blind Red TDD, anti-tamper gates, and optional pr-review and rn-testing companions.",
+      "description": "Modular, config-driven Orca multi-agent SDLC & DAG orchestrator with standalone setup, adr, ui-verify, ship, pr-review, and rn-testing skills.",
       "category": "engineering",
       "keywords": [
         "orchestration",
@@ -17,7 +17,8 @@
         "sdd",
         "tdd",
         "agent-harness",
-        "multi-agent"
+        "multi-agent",
+        "modular-skills"
       ]
     }
   ]

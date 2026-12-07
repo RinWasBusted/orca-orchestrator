@@ -1,7 +1,7 @@
 {
   "name": "orca-orchestrator",
-  "version": "3.2.0",
-  "description": "Harness-portable multi-agent SDLC & DAG orchestrator built for the Orca runtime: Explore-grounded specs, Blind Red TDD, git-ancestry anti-tamper gates, CoW worktree isolation, and asymmetric multi-CLI routing.",
+  "version": "4.0.0",
+  "description": "Modular, config-driven multi-agent SDLC & DAG orchestrator built for the Orca runtime: ~/.config/orchestration/config.json, harness adapters, Blind Red TDD with git anti-tamper, polyglot worktree checks, and standalone setup, adr, ui-verify, ship, pr-review, and rn-testing skills.",
   "author": {
     "name": "Pham Hoang Thai",
     "url": "https://github.com/RinWasBusted"
@@ -18,11 +18,18 @@
     "tdd",
     "multi-agent",
     "worktrees",
+    "adr",
+    "ui-verify",
+    "ship",
     "code-review",
     "react-native"
   ],
   "skills": [
     "./skills/orchestration",
+    "./skills/setup",
+    "./skills/adr",
+    "./skills/ui-verify",
+    "./skills/ship",
     "./skills/pr-review",
     "./skills/rn-testing"
   ]

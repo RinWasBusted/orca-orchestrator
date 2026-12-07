@@ -1,17 +1,18 @@
 # Specification: <Feature Title / Refactor / Bugfix Description>
 
 - **FEATURE_SLUG:** `<feature-slug>`
-- **SHARED_PIPELINE_PATH:** `<absolute-path-to-main-root>/.pipeline/<feature-slug>`
-- **PIPELINE_MODE:** `FULL_SDD | FAST_DELIVERY | BUILD_AND_VERIFY | REFACTOR` <!-- FULL_SDD: complex logic/APIs (Tester P1 Red); FAST_DELIVERY: standard UI/CRUD (skips Red); BUILD_AND_VERIFY: clear 2-5 file scope (Coordinator inventory-only, Coder reads & plans once); REFACTOR: preserve behavior -->
-- **TDD_RED_PHASE:** `required | skip` <!-- Default 'required' for FULL_SDD; set 'skip' for FAST_DELIVERY, BUILD_AND_VERIFY, and REFACTOR -->
-- **GATE_1_MODE:** `require_approval | auto_if_no_open_questions` <!-- Default 'require_approval'; use 'auto_if_no_open_questions' only when explicitly authorized by user/brief -->
-- **UI_IMPACT:** `true | false` <!-- Set true if any frontend/mobile UI component, screen, or styling is created/modified -->
-- **PROJECT_RULES:** `AGENTS.md | CLAUDE.md | CONTRIBUTING.md | NONE` <!-- Repo convention files all workers must read first -->
-- **REQUIRED_SKILLS:** `NONE` <!-- Or comma-separated skill paths workers must load; attach any project-local verify-*/SKILL.md detected by inventory, plus UI/testing skills when UI_IMPACT: true -->
-- **ADR_REQUIRED:** `true | false` <!-- See references/adr-lifecycle.md; if true, draft .pipeline/<feature-slug>/adr-draft.md -->
-- **ADR_TARGET_PATH:** `docs/adr/<YYYYMMDD-or-NNNN>-<adr-slug>.md | N/A`
-- **RELEVANT_ADRS:** `NONE` <!-- Or list active ADR paths constraining this feature -->
-- **BASE_BRANCH:** `main`
+- **SHARED_PIPELINE_PATH:** `<absolute-pipeline-dir>`
+- **PIPELINE_MODE:** `FULL_SDD | FAST_DELIVERY | BUILD_AND_VERIFY | REFACTOR`
+- **TDD_RED_PHASE:** `required | skip`
+- **GATE_1_MODE:** `require_approval | auto_if_no_open_questions`
+- **UI_IMPACT:** `true | false`
+- **SCREENSHOTS_REQUIRED:** `true | false` <!-- Set false if UI_IMPACT is false, or for headless component libraries / environments without browser E2E -->
+- **PROJECT_RULES:** `<auto-detected rule files (e.g. AGENTS.md, CLAUDE.md) | NONE>`
+- **REQUIRED_SKILLS:** `<comma-separated resolved capability/verify skill paths | NONE>`
+- **ADR_REQUIRED:** `true | false` <!-- Only evaluate if repo uses ADRs or architectural impact warrants one and ADR capability is available -->
+- **ADR_TARGET_PATH:** `<path/to/adr.md | N/A>`
+- **RELEVANT_ADRS:** `NONE`
+- **BASE_BRANCH:** `<auto-detected from inventory>`
 - **TARGET_BRANCH:** `feat/<feature-slug>`
 - **VERIFICATION_COMMANDS:** `"$HELPER" run-checks all <target_dir> | <custom scoped command>`
 
@@ -38,49 +39,47 @@
 
 ## 4. Reuse Inventory & Target File Map
 - **4.1 Existing Components, Hooks, Services & Utilities to Reuse (`MUST Reuse - DO NOT Recreate`):**
-  - `<path/to/ComponentOrService>`: <Use existing `<Symbol>` instead of building a custom helper or component>
+  - `<path/to/ComponentOrService>`: <Use existing `<Symbol>` instead of building a duplicate>
 - **4.2 Implementation Files to Create (Require Justification):**
-  - `<path/to/NewFile>`: **Why new file is needed:** <Explain why existing assets in 4.1 cannot simply be composed or extended>
+  - `<path/to/NewFile>`: **Why new file is needed:** <Explain why existing assets in 4.1 cannot be composed or extended>
   - *(If `ADR_REQUIRED: true`)* `<ADR_TARGET_PATH>`: Materialize from `adr-draft.md` (`Status: Accepted`)
 - **4.3 Implementation Files to Modify (Include `:L<start>-L<end>` & Current-State Invariants):**
-  - `<path/to/ExistingFile>:L<start>-L<end>`: <Exact scope of modification, target symbols, and existing behavior/gotcha discovered by Explore so Coder does not re-diagnose from scratch>
-- **4.4 Test & Fixture Files (Owned by Tester in `FULL_SDD`; Co-authored/Updated in `FAST_DELIVERY`, `BUILD_AND_VERIFY` & `REFACTOR`):**
-  - `<tests/unit/feature.test>`: <Unit / Property / Regression tests>
-  - `<e2e/feature.spec>`: <Playwright/Maestro E2E tests if `UI_IMPACT: true`>
+  - `<path/to/ExistingFile>:L<start>-L<end>`: <Exact scope of modification, target symbols, and verified current behavior/gotchas>
+- **4.4 Test & Fixture Files:**
+  - `<path/to/unit-or-integration-test>`: <Unit / Property / Regression tests>
+  - `<path/to/e2e-test>`: <E2E tests if applicable>
 - **4.5 Reference Pattern & Contract Files (Include `:L<start>-L<end>` Ranges):**
   - `<path/to/contract-or-pattern-file>:L<start>-L<end>`: <Contract schemas, DTOs, or conventions to follow>
 
 ---
 
 ## 5. Technical Contracts, Affected Entrypoints, Invariants & DI Seams
-- **Affected Entrypoints (Parity Contract):** `<List all sync/async routes, background runs, jobs, CLI commands, or UI screens that must carry this change>`
-- **Current-State Invariants & Patch Grounding:** `<Concise bullets of verified existing behaviors, repository parity rules, or edge traps inside target functions (or "Discover in Coder step" if BUILD_AND_VERIFY)>`
-```<typescript|python|go|rust|csharp>
+- **Affected Entrypoints (Parity Contract):** `<List all sync/async routes, jobs, CLI commands, or UI screens that must carry this change>`
+- **Current-State Invariants & Patch Grounding:** `<Concise bullets of verified existing behaviors or edge traps (or "Discover in Coder step" if BUILD_AND_VERIFY)>`
+```<language>
 // Exact exported function signatures, DTO/schema definitions, and DI boundary interfaces (ports)
 ```
-- **Test Factories / Seed Entrypoints:** `<e.g., tests/factories/user.factory.ts or None>`
+- **Test Factories / Seed Entrypoints:** `<e.g., tests/factories/... or None>`
 
 ---
 
-## 5.5 Visual, UX & Anti-Bloat Specifications (Required if `UI_IMPACT: true`)
-- **Target Viewports:** Web: Desktop `1440x900` & Mobile `390x844` | React Native/Expo (`rn-testing`): Mobile `390x844` & Tablet `768x1024` (Desktop excluded).
-- **UI Minimalism & Anti-Bloat Contract (YAGNI):**
-  - **Allowed UI Elements:** <List ONLY the exact inputs, buttons, and text blocks required by Section 3 ACs>.
-  - **Forbidden UI Bloat:** Do NOT add unrequested summary cards, decorative headers/subtitles, extra badges/icons, redundant wrapper containers, or custom inline styles where existing theme tokens/components apply.
-- **`data-testid` & Accessibility Role Contract:**
-  | UI Element / Interaction | `data-testid` | Accessible Role / Label | Expected Behavior |
+## 5.5 UI & Verification Contract (Required if `UI_IMPACT: true`)
+- **Platform & Attached UI Skill:** `<Web / Mobile / Desktop + attached capability skill path if any>`
+- **Allowed UI Elements (Minimal Surface):** <List ONLY the inputs, actions, and states required by Section 3 ACs>.
+- **Test & Accessibility Hooks:**
+  | UI Element / Interaction | Selector / Test Hook | Accessible Role / Label | Expected Behavior |
   | :--- | :--- | :--- | :--- |
-  | `<Submit button>` | `<feature>-submit-btn` | `button` / `"Save"` | `<Triggers submit & loading state>` |
-- **Visual States to Capture:** `01` Default primary viewport, `02` Default secondary viewport, `03` Interactive/modal/form state, `04` Empty/error/feedback state.
+  | `<Submit button>` | `<selector or test-id>` | `button` / `"Save"` | `<Triggers submit & loading state>` |
+- **Visual States to Verify (If `SCREENSHOTS_REQUIRED: true`):** `01` Primary viewport, `02` Secondary/responsive viewport, `03` Interactive/modal state, `04` Empty/error state.
 
 ---
 
 ## 6. Constraints, Security & Error Handling
 - **Security & Authorization:** <Authn/RBAC rules, input validation, data protection>
-- **Environment & Network Parity:** <Required `.env.example` keys, CORS `OPTIONS` constraints>
+- **Environment & Runtime Parity:** <Required env keys, network/CORS rules, or N/A>
 
 ---
 
 ## 7. Out of Scope & Pre-existing Baseline Notes
-- **Out of Scope (Strict Boundaries):** <Explicit components, schemas, or refactors that Coder must not touch>
+- **Out of Scope (Strict Boundaries):** <Explicit modules, schemas, or refactors that Coder must not touch>
 - **Pre-existing Baseline Issues (Out of Scope):** `NONE | <Known failing tests on base branch so workers do not re-investigate>`

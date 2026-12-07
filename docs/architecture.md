@@ -1,100 +1,60 @@
 # Architecture & Harness Engineering Deep Dive
 
-`orca-orchestrator` treats multi-agent coding as a **deterministic systems engineering problem**, not prompt magic.
+`orca-orchestrator` v4.0 treats multi-agent coding as a **deterministic, modular systems engineering problem**, not prompt magic.
 Language models fail predictably when given unguarded autonomy: they skip exploration, write specifications blind, modify tests to make builds green, burn context re-reading huge files, poll status loops, or break worktrees with invalid symlinks.
-Every component in this repository pairs **structured markdown protocol contracts** with **hard shell/git enforcement** inside [pipeline-helper.sh](../skills/orchestration/scripts/pipeline-helper.sh).
+Every component in this repository separates **pure coordination mechanics** (`skills/orchestration/`), **user machine configuration** (`~/.config/orchestration/config.json`), **harness adapters** (`adapters/`), and **standalone domain skills** (`setup`, `adr`, `ui-verify`, `ship`, `pr-review`, `rn-testing`), backed by hard shell/git enforcement in [pipeline-helper.sh](../skills/orchestration/scripts/pipeline-helper.sh).
 
 ---
 
-## 1. Seven Harness Engineering Primitives
+## 1. Modular Three-Layer Separation
 
-### 1.1 Earned Complexity Gate (Preventing Token Multipliers)
-Multi-agent orchestration multiplies token usage (4x to 15x compared to a single session) and introduces dispatch latency.
-Before spawning Orca workers, the Coordinator must prove at least one condition:
-- **Parallel Independent Tracks:** Concurrent execution materially reduces wall-clock latency or keeps each context clean.
-- **Context Isolation:** Raw investigation would overflow or pollute a single session's context window.
-- **Adversarial Verification / Worktree Isolation:** Separated roles (`Tester -> Coder -> Reviewer` or `Executor -> Critic`) or cross-CLI routing add safety.
+1. **Global User Config (`~/.config/orchestration/config.json`):**
+   - Managed by the standalone [`setup`](../skills/setup/SKILL.md) skill and validated against [config.schema.json](../skills/orchestration/schemas/config.schema.json).
+   - Stores harness identity (`wakeup_mode`, `adapter`), runtime CLI (`orca-ide` / `orca` / `auto`), named `profiles` (agent + model args), per-role `fallback` chains, workflow defaults (`max_fix_rounds`, Gate 1/2 modes, `allow_coordinator_hotfix`), `capabilities` paths, optional `policy_overlays`, `custom_roles`, and `repo_overrides`.
+   - Stored outside the skill install folder so skill upgrades never overwrite personal preferences.
+2. **Core Coordination Skill (`skills/orchestration/`):**
+   - [SKILL.md](../skills/orchestration/SKILL.md) acts as a lean router loading **only** the matching workflow playbook:
+     - `SDD_ENGINEERING` -> [sdd-engineering.md](../skills/orchestration/workflows/sdd-engineering.md)
+     - `PARALLEL_FANOUT` -> [parallel-fanout.md](../skills/orchestration/workflows/parallel-fanout.md)
+     - `PRODUCE_AND_VERIFY` -> [produce-verify.md](../skills/orchestration/workflows/produce-verify.md)
+     - `CUSTOM_DAG` -> [custom-dag.md](../skills/orchestration/workflows/custom-dag.md)
+   - Harness quirks are isolated into [adapters/antigravity.md](../skills/orchestration/adapters/antigravity.md) and [adapters/generic.md](../skills/orchestration/adapters/generic.md).
+3. **Standalone Domain Skills (Composed via `capabilities`):**
+   - [`setup`](../skills/setup/SKILL.md), [`adr`](../skills/adr/SKILL.md), [`ui-verify`](../skills/ui-verify/SKILL.md), [`ship`](../skills/ship/SKILL.md), [`pr-review`](../skills/pr-review/SKILL.md), and [`rn-testing`](../skills/rn-testing/SKILL.md) work standalone in single-agent sessions or get attached dynamically via `REQUIRED_SKILLS`.
+   - Missing optional capabilities degrade gracefully instead of failing.
 
-Single-file or trivial tasks are explicitly rejected at the Complexity Gate and handled directly.
+---
 
-### 1.2 Progressive Disclosure & Workflow Routing
-Loading every role instruction and verification playbook into the Coordinator upfront bloats every turn.
-[SKILL.md](../skills/orchestration/SKILL.md) acts solely as a lightweight router (~130 lines), loading **only** the matching workflow playbook:
-- `SDD_ENGINEERING` -> [sdd-engineering.md](../skills/orchestration/workflows/sdd-engineering.md)
-- `PARALLEL_FANOUT` -> [parallel-fanout.md](../skills/orchestration/workflows/parallel-fanout.md)
-- `PRODUCE_AND_VERIFY` -> [produce-verify.md](../skills/orchestration/workflows/produce-verify.md)
-- `CUSTOM_DAG` -> [custom-dag.md](../skills/orchestration/workflows/custom-dag.md)
+## 2. Core Harness Engineering Primitives
 
-References (`ui-verification.md`, `adr-lifecycle.md`, `harness-compatibility.md`) are loaded on demand only when triggered (`UI_IMPACT: true`, `ADR_REQUIRED: true`, or cross-harness setup).
+### 2.1 Earned Complexity Gate & Adaptive Pipeline Modes
+Multi-agent orchestration multiplies token usage (4x to 15x compared to a single session).
+Single-file or trivial tasks are rejected at the Complexity Gate and handled directly.
+For qualifying engineering tasks, `SDD_ENGINEERING` right-sizes rigor across `FULL_SDD`, `FAST_DELIVERY`, `BUILD_AND_VERIFY`, and `REFACTOR`.
 
-### 1.3 Explore-Grounded Context & Adaptive Pipeline Modes
-To prevent blind specifications **and** eliminate the "double-reading tax" (where both Planner and Coder read the same 1,000 lines independently):
-- **`FULL_SDD`:** Coordinator runs `"$HELPER" inventory` plus a disposable read-only exploration subagent that returns a `<= 2KB` digest of `file:L<start>-L<end>` ranges, signatures, and **Current-State Invariants**.
-  Coder reads only those slices instead of re-investigating from scratch.
-- **`FAST_DELIVERY`:** Keeps spec + Gate 1 + Tester P2 + Reviewer, skipping blind Phase 1 Red authoring for standard CRUD/UI tasks.
-- **`BUILD_AND_VERIFY`:** Coordinator runs inventory-only (zero deep reads) and hands clear 2-5 file changes directly to Coder, cutting Coordinator token usage dramatically.
-- **`REFACTOR`:** Restructuring under preserved contracts; jumps straight to Reviewer when `UI_IMPACT: false` and scoped checks pass.
-
-### 1.4 Adversarial Blind Red TDD & Git Ancestry `anti-tamper`
-In `FULL_SDD`, a single coding agent grading its own tests creates reward hacking.
-This pipeline separates authoring and locks test integrity in Git history:
-
-```mermaid
-sequenceDiagram
-    participant C as Coordinator
-    participant T1 as Tester P1 (Blind Red)
-    participant D as Coder (Red -> Green)
-    participant T2 as Tester P2 (Verify & E2E)
-    participant R as Reviewer (Read-Only)
-
-    C->>T1: Dispatch with spec.md + Contracts only
-    T1->>T1: Write tests, verify RED, commit RED_COMMIT
-    T1-->>C: red-test-baseline.md (STATUS: RED_VERIFIED)
-    C->>D: Dispatch on same child worktree
-    D->>D: Turn RED tests GREEN, commit CODER_COMMIT
-    D-->>C: changes.md (STATUS: IMPLEMENTED)
-    C->>T2: Verify + E2E + Anti-Tamper Check
-    T2->>T2: verify-handoff anti-tamper RED_COMMIT..HEAD
-    alt Tampering Detected
-        T2-->>C: STATUS: FAIL (RED_TO_GREEN: TAMPERED)
-    else Clean
-        T2-->>C: test-results.md (STATUS: PASS)
-        C->>R: Adversarial 4-Pillar Audit
-        R-->>C: review.md (VERDICT: SHIP | NEEDS WORK | BLOCK)
-    end
-```
-
+### 2.2 Adversarial Blind Red TDD & Git Ancestry `anti-tamper`
+In `FULL_SDD`, Tester Phase 1 authors tests strictly from `spec.md` and typed contracts without reading implementation bodies, committing `RED_COMMIT`.
 `pipeline-helper.sh verify-handoff <slug> anti-tamper` verifies:
 1. `RED_COMMIT` is an ancestor of `HEAD` (prevents history rewrites).
 2. No Coder commit between `RED_COMMIT..HEAD` modified any Phase 1 test file.
 3. No uncommitted (`git diff` / `git diff --cached`) edits touch Phase 1 test files.
 4. When Tester Phase 2 legitimately fixes a harness/false-positive bug in a separate `TEST_COMMIT`, `anti-tamper` auto-excludes `TEST_COMMIT` **only** when distinct from Coder's `COMMIT` and instructs Reviewer to inspect `git show <TEST_COMMIT>` statically.
 
-### 1.5 Deterministic Handoffs & Anti-Empty-Pass Gates
-Every stage communicates through structured files inside `${MAIN_ROOT}/.pipeline/<slug>/` rather than sprawling chat transcripts:
-- Line-1 machine-checkable headers (`STATUS: ...` / `VERDICT: ...`)
+### 2.3 Frontmatter-Friendly Handoffs & Language-Agnostic Anti-Empty-Pass
+Every stage communicates via files inside `${PIPELINE_DIR}/` (`spec.md`, `red-test-baseline.md`, `changes.md`, `test-results.md`, `review.md`, `outputs/*.md`):
+- Supports both **YAML frontmatter** (`status: PASS`, `verdict: SHIP`) and legacy Line-1 headers.
 - `verify-handoff spec` halts Gate 1 if any `- [ ]` Open Questions remain or `ADR_REQUIRED: true` lacks `adr-draft.md`.
-- `verify-handoff tester-p2` halts if `UI_IMPACT: true` and `${PIPELINE_DIR}/screenshots/*.png` is empty.
-- `verify-handoff output` rejects outputs shorter than 4 non-empty lines or claiming `STATUS: DONE` / `VERDICT: APPROVED` without an explicit `Evidence` / `Verification` / `Spot-Checks` / `Citations` section (blocking silent `exit 0` passes on zero matched targets).
+- `verify-handoff tester-p2` enforces `.png` screenshots when `UI_IMPACT: true` unless `SCREENSHOTS_REQUIRED: false` is explicitly set (for headless component libraries or non-browser environments).
+- `verify-handoff output` rejects trivial `< 4`-line outputs or `DONE`/`APPROVED` reports lacking verifiable citations (`file:line`, URLs, command output, or counts) regardless of human language.
 
-### 1.6 CoW Worktree Dependency Bootstrap (No Symlinks, Clean `git status`)
-Git worktrees give parallel agents filesystem isolation, but child worktrees lack untracked `.env*`, `node_modules`, `.venv`, and local `.agents/` skills.
-Symlinking `node_modules` fails in modern bundlers (Next.js, Turbopack, Metro/Expo) because symlink target resolution escapes the child worktree boundary.
-`bootstrap_worktree()` solves this cleanly:
-1. Uses Copy-on-Write (`cp --reflink=auto -a`, falling back to `cp -Rp`) so copying dependencies is fast on APFS/Btrfs/XFS without breaking module resolution.
-2. Uses `bun install --frozen-lockfile` / `pnpm install --frozen-lockfile --offline` when lockfiles dictate isolated stores.
-3. Copies untracked `.env*` (never `.env.example` templates) and merges `.agents`/`.agent` directories.
-4. Registers `.pipeline/`, `node_modules`, `.venv`, `.agents/`, and `.env*` inside `.git/info/exclude` (via `git rev-parse --git-common-dir`), keeping `git status --short` and `git add -A` clean across all worktrees without mutating the repository's tracked `.gitignore`.
+### 2.4 OS-Aware Worktree Hydration & Polyglot Auto-Detection
+`bootstrap_worktree()` and `inventory` require zero per-repository configuration:
+1. Uses Linux CoW reflinks (`cp --reflink=auto -a`) and macOS APFS clones (`cp -cRp`) so `node_modules` copies quickly without breaking Next.js/Turbopack/Metro symlink boundaries.
+2. Uses `uv sync --offline --frozen` for Python projects instead of copying `.venv` with broken absolute shebangs, and invokes `MAIN_ROOT/.venv` read-only otherwise.
+3. Protects `.git/info/exclude` without ever excluding files already tracked by Git (`git ls-files --error-unmatch`).
+4. Auto-detects `BASE_BRANCH` via `origin/HEAD`, `PR_PROVIDER` from `git remote`, and runs scoped checks across 11 ecosystems (Node with script aliases, Python, Go, Rust, .NET/C#, Java/Kotlin, Ruby, PHP, Dart/Flutter, Swift, Elixir) with isolated per-run logs inside `${PIPELINE_DIR}/logs/`.
 
-### 1.7 Asymmetric Multi-CLI Routing & Quota-Safe Fallback
-Different model families excel at different SDLC roles (planning/critique vs. high-throughput coding vs. adversarial review).
-`config/profiles.env` assigns independent agent/model profiles per role and defines `*_FALLBACK_CHAIN` sequences.
-If a worker hits quota/rate-limit exhaustion (`429`, `usage limit`, `insufficient_quota`) before writing its handoff, the Coordinator releases the stalled dispatch, preserves the child worktree, **does not increment `fix_round`**, and resumes on the next agent tier.
-
----
-
-## 2. Coordinator Isolation & Capped Fix Loops
-
-- **Coordinator Never Edits Deliverables Directly:** Even after Reviewer approves (`Gate 2`), any user-reported defect routes back through `Coder -> Tester/Reviewer` inside the worktree so tests, types, and audits remain synchronized.
-- **Smart Re-Verification (`RETEST_E2E_REQUIRED`):** When Reviewer requests minor non-behavioral fixes (`RETEST_E2E_REQUIRED: false`), Coordinator runs scoped static checks + `anti-tamper` and returns directly to incremental Reviewer Mode B instead of paying for a full E2E pass.
-- **Hard Cap (`Max 2 Rounds`):** If Tester/Reviewer fails more than 2 fix rounds, the loop halts and escalates to the human partner with concrete diagnostics instead of thrashing indefinitely.
+### 2.5 Config-Driven Quota Fallback & Capped Fix Loops
+`pipeline-helper.sh role-chain <role>` returns the exact ordered primary + fallback tiers for any role.
+On quota/rate-limit exhaustion (`429`, `usage limit`, `insufficient_quota`) before handoff creation, Coordinator stops the stalled dispatch, preserves `<worktree_handle>`, does not increment `fix_round`, and re-launches on the next configured tier.
+Verification failures enter a capped fix loop (`MAX_FIX_ROUNDS` from config, default `2`), with `retest_e2e_required` short-circuiting minor fixes directly to incremental Reviewer Mode B.

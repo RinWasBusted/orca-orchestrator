@@ -1,50 +1,52 @@
 # Harness Adapters & Configuration Guide
 
-`orca-orchestrator` separates **orchestration protocol semantics** from **host harness quirks**, allowing teams to adopt the same workflow regardless of whether their primary Coordinator runs in Antigravity, Claude Code, Codex CLI, Cursor, or OpenCode.
+`orca-orchestrator` v4.0 separates **orchestration protocol semantics** from **host harness quirks** and **user model/quota preferences**, allowing any engineer to run the same workflow across Antigravity, Claude Code, Codex CLI, Cursor, or OpenCode.
 
 ---
 
-## 1. Host Harness Mapping
+## 1. Host Harness Adapters
+
+Harness-specific tool ergonomics live outside core workflows in two lightweight adapters:
+- [skills/orchestration/adapters/antigravity.md](../skills/orchestration/adapters/antigravity.md) - `invoke_subagent` (`research`), reactive zero-polling wakeup, absolute-path worktree reads, and multimodal PNG inspection.
+- [skills/orchestration/adapters/generic.md](../skills/orchestration/adapters/generic.md) - Portable guidance for Claude Code, Codex CLI, Cursor, OpenCode, or CLI sessions supporting `reactive`, `poll`, and `manual` wakeup modes plus text-only fallbacks.
 
 | Capability | Antigravity | Claude Code | Codex CLI | Cursor / OpenCode |
 | :--- | :--- | :--- | :--- | :--- |
-| **Skill Install Directory** | `~/.gemini/config/skills/` | `~/.claude/skills/` or `.claude/skills/` | `~/.codex/skills/` or `~/.agents/skills/` | `~/.agents/skills/` or `~/.cursor/skills/` |
+| **Skill Install Directory** | Global Antigravity skills dir | `~/.claude/skills/` or `.claude/skills/` | `~/.codex/skills/` or `~/.agents/skills/` | `~/.agents/skills/` or `~/.cursor/skills/` |
 | **Plugin Marketplace Support** | Via `install.sh` / `npx skills` | Native via `.claude-plugin/` | Via `install.sh` / `npx skills` | Via `install.sh` / `npx skills` |
-| **Explore Subagent** | `invoke_subagent` (`research`) | `Agent` / `Task` (`Explore`) | `spawn_agent` | Targeted grep + `<= 80`-line slice reads |
-| **Async Command Waiting** | Background task completion wakeup | Background Bash tool completion | Shell command execution | Native async notification (zero polling) |
-| **Orca CLI Binary (`$ORCA_BIN`)** | `orca-ide` or `orca` shim | `orca` (auto-detected) | `orca` (auto-detected) | `orca` (or `ORCA_CLI_COMMAND`) |
-
-Detailed worker-side capability rules live in [skills/orchestration/references/harness-compatibility.md](../skills/orchestration/references/harness-compatibility.md).
+| **Harness Adapter** | `adapters/antigravity.md` | `adapters/generic.md` | `adapters/generic.md` | `adapters/generic.md` |
+| **Wait Strategy (`wakeup_mode`)** | `reactive` | `reactive` or `poll` | `poll` or `manual` | `reactive` or `poll` |
+| **Orca CLI Binary (`$ORCA_BIN`)** | `auto` (`orca-ide` / shim) | `auto` (`orca`) | `auto` (`orca`) | `auto` (`orca` or `ORCA_CLI_COMMAND`) |
 
 ---
 
-## 2. Configuration Precedence
+## 2. Global JSON Configuration (`~/.config/orchestration/config.json`)
 
-`pipeline-helper.sh` loads role routing and environment toggles in strict precedence order (highest overrides lowest):
+All machine-specific configuration lives in `${ORCHESTRATION_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/orchestration/config.json}`, validated against [config.schema.json](../skills/orchestration/schemas/config.schema.json).
 
-1. Explicit shell environment variables (`ORCA_WORKER_AGENT`, `ORCA_SDD_CODER_AGENT`, `ORCA_CLI_COMMAND`, etc.)
-2. Explicit `$ORCA_ORCH_CONFIG` file path
-3. Repository-local `<MAIN_ROOT>/.orca-orchestrator.env`
-4. User global `${XDG_CONFIG_HOME:-$HOME/.config}/orca-orchestrator/profiles.env`
-5. Built-in default [skills/orchestration/config/profiles.env](../skills/orchestration/config/profiles.env)
+Instead of hand-editing JSON, run the standalone **`/setup`** skill ([skills/setup/SKILL.md](../skills/setup/SKILL.md)) once on install (or whenever you switch models, quotas, or harnesses).
+
+### Key Sections
+
+- **`harness`:** `name`, `wakeup_mode` (`reactive | poll | manual`), `poll_interval_sec`, `adapter` (`antigravity | generic | <custom-path>`).
+- **`runtime`:** `backend` (`orca`) and `cli_command` (`auto`, `orca-ide`, `orca`, or explicit path).
+- **`pipeline`:** `root` (default `.pipeline` inside `MAIN_ROOT`, or an external absolute path like `~/.cache/orchestration/pipelines`).
+- **`profiles` & `roles`:** Named `{ agent, args }` bundles mapped to logical roles (`worker`, `fast_worker`, `coder`, `sdd_coder`, `tester_red`, `tester`, `reviewer`) with ordered `fallback` arrays queried via `pipeline-helper.sh role-chain <role>`.
+- **`workflow`:** `default_sdd_mode`, `max_fix_rounds`, `gates.gate1`, `gates.gate2`, `allow_coordinator_hotfix`, `strict_evidence`.
+- **`git`:** `pr_provider` (`auto | github | gitlab | bitbucket | none`), `auto_commit`, `commit_style`.
+- **`capabilities`:** Paths to installed standalone skills (`setup`, `adr`, `ui_web`, `ui_mobile`, `ship`, `code_review`, `e2e_web`).
+- **`policy_overlays`, `custom_roles`, `repo_overrides`:** Optional global `.md` policy overlays, custom DAG roles, and per-repo overrides keyed by absolute path (zero files needed inside target repositories).
 
 ---
 
-## 3. Switching Presets Without Editing Skill Files
-
-Apply any bundled preset from [skills/orchestration/config/presets/](../skills/orchestration/config/presets) to your user config directory:
-
-```bash
-# Example: Switch to Claude reasoning + Codex implementation/testing
-./scripts/install.sh --preset codex-claude
-
-# Verify active resolution and installed worker binaries
-./skills/orchestration/scripts/pipeline-helper.sh profiles
-./skills/orchestration/scripts/pipeline-helper.sh doctor
-```
-
-### Linux `orca` vs. GNOME Screen Reader Protection
+## 3. Linux `orca` vs. GNOME Screen Reader Protection
 
 On Linux distributions with GNOME, `/usr/bin/orca` is often the GNOME accessibility screen reader rather than Orca IDE's CLI.
-`pipeline-helper.sh` checks `ORCA_CLI_COMMAND` first, then `orca-ide`, and validates whether `orca` in `PATH` is the real Orca CLI or shim before falling back to `~/.config/orca/linux-orca-cli-shim/orca`.
-On macOS and Windows, `orca` resolves directly.
+When `runtime.cli_command` is `auto`, `pipeline-helper.sh` checks `ORCA_CLI_COMMAND` first, then `orca-ide`, then verifies whether `orca` supports `orchestration --help` (skipping `/usr/bin/orca` on Linux) before checking `~/.config/orca/linux-orca-cli-shim/orca`.
+On macOS, `orca` resolves directly.
+
+Verify your active configuration and resolved binaries anytime with:
+
+```bash
+./skills/orchestration/scripts/pipeline-helper.sh doctor
+```

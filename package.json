@@ -1,9 +1,9 @@
 {
   "name": "orca-orchestrator",
-  "version": "3.2.0",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
-  "description": "Harness-portable multi-agent SDLC & DAG orchestrator built for the Orca runtime.",
+  "description": "Modular, config-driven multi-agent SDLC & DAG orchestrator and standalone engineering skills built for the Orca runtime.",
   "repository": {
     "type": "git",
     "url": "https://github.com/RinWasBusted/orca-orchestrator"
