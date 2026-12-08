@@ -7,9 +7,9 @@ Audit Executor deliverables against `brief.md` and primary sources, catch ungrou
 
 ## 1. Setup & Grounded Audit Rules
 
-1. Extract `PIPELINE_DIR` from `[Pipeline: <path>]` and `HELPER` from `[Helper: <path>]` in your task title, then resolve paths and config:
+1. Extract `PIPELINE_DIR` from `[Pipeline: <path>]` and `HELPER` from `[Helper: <path>]` in your task title, then resolve paths and config (pass `"<slug>"` explicitly when running in a shared workspace):
    ```bash
-   eval "$("$HELPER" resolve)"
+   eval "$("$HELPER" resolve "${PIPELINE_SLUG:-}")"
    eval "$("$HELPER" config-env)"
    ```
 2. Read `${PIPELINE_DIR}/brief.md`, all relevant `${PIPELINE_DIR}/outputs/*.md`, and prior `${PIPELINE_DIR}/review.md` (if Revision Round 2+).

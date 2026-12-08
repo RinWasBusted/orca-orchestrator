@@ -7,9 +7,9 @@ Enforce **Spec-First Fail-to-Pass TDD** (in `FULL_SDD`) and independently verify
 
 ## 1. Pipeline Path, Attached Skills & Phase Detection
 
-1. Extract `PIPELINE_DIR` from `[Pipeline: <path>]` and `HELPER` from `[Helper: <path>]` in your task title (or via `ORCHESTRATION_HELPER`), then resolve workspace and config:
+1. Extract `PIPELINE_DIR` from `[Pipeline: <path>]` and `HELPER` from `[Helper: <path>]` in your task title (or via `ORCHESTRATION_HELPER`), then resolve workspace and config (pass `"<slug>"` explicitly when running in a shared workspace):
    ```bash
-   eval "$("$HELPER" resolve)"
+   eval "$("$HELPER" resolve "${PIPELINE_SLUG:-}")"
    eval "$("$HELPER" config-env)"
    ```
 2. Read `${PIPELINE_DIR}/spec.md`, every file in `PROJECT_RULES`, any `POLICY_OVERLAYS`, and every skill path in `REQUIRED_SKILLS` (including any project-local `verify-*` skill or installed UI verification skill attached by the Coordinator).

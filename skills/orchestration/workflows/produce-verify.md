@@ -37,17 +37,18 @@ flowchart LR
    If open questions (`- [ ]`) remain or changes are high-impact, confirm `brief.md` with the user before dispatching.
 
 ### Step 2: Execute (`roles/executor.md`)
-Choose the configured role profile matching the deliverable (on quota exhaustion, advance using `"$HELPER" role-chain <coder|worker>`):
-- **Code/Script/Infra heavy:** `CODER_AGENT` / `CODER_MODEL_ARGS` (role key `coder`).
-- **Docs/Analysis/Design heavy:** `WORKER_AGENT` / `WORKER_MODEL_ARGS` (role key `worker`).
+Resolve the configured role profile matching the deliverable using `eval "$("$HELPER" resolve-role <coder|worker>)"` (on quota exhaustion, advance `--tier <n>`):
+- **Code/Script/Infra heavy:** role key `coder`.
+- **Docs/Analysis/Design heavy:** role key `worker`.
 
 Explicit per-stage skill wiring:
 - **`execute`:** Pass `adr` *(when drafting an ADR/architecture decision)* plus any exact skill name declared in `brief.md` Section 3 (or `NONE`).
 - **`critic`:** Pass `code_review` *(for script/infra/code deliverables)* and `adr` *(for ADR deliverables)*, or `NONE` for pure prose/data tasks.
 
-Compile and dispatch `Executor` with `"$HELPER" render-spec` (`executor` + assigned skills + `output` template) and wait per `WAKEUP_MODE` in `${HARNESS_ADAPTER_FILE}`:
+Compile and dispatch `Executor` with `"$HELPER" render-spec` (`executor` + assigned skills + `output` template), launch via `${RUNTIME_ADAPTER_FILE}`, and wait per `WAKEUP_MODE` in `${HARNESS_ADAPTER_FILE}`:
 
 ```bash
+eval "$("$HELPER" resolve-role "<coder|worker>")"
 EXEC_SPEC="$("$HELPER" render-spec "<slug>" "execute" \
   --role executor \
   --skill "<assigned-skills-or-NONE>" \
@@ -55,20 +56,18 @@ EXEC_SPEC="$("$HELPER" render-spec "<slug>" "execute" \
   --output "outputs/result.md" \
   --template output \
   --constraint "WRITE_SCOPE: <paths from brief.md>")"
-
-$ORCA_BIN orchestration worker-start \
-  --task-title "Execute: <Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]" \
-  --spec-file "$EXEC_SPEC" \
-  --worktree <current | new-child --base-branch <BASE_BRANCH> --name "task/<slug>"> \
-  --agent "$AGENT" $MODEL_ARGS --json
+# Dispatch EXEC_SPEC via ${RUNTIME_ADAPTER_FILE} using $AGENT, $MODEL_ARGS,
+# worktree <current | new-child --base-branch <BASE_BRANCH> --name "task/<slug>">,
+# and title "Execute: <Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]".
 ```
 
 When settled, verify `"$HELPER" verify-handoff <task-slug> output "outputs/result.md"`.
 
 ### Step 3: Grounded Verification (`roles/critic.md`)
-Compile and dispatch `Critic` (`WORKER_AGENT` / `WORKER_MODEL_ARGS`) to verify the deliverable against `brief.md` and primary sources:
+Resolve `worker`, compile `Critic` (`critic` + `critic-review`), and dispatch via `${RUNTIME_ADAPTER_FILE}` in the same worktree to verify the deliverable against `brief.md` and primary sources:
 
 ```bash
+eval "$("$HELPER" resolve-role worker)"
 CRITIC_SPEC="$("$HELPER" render-spec "<slug>" "critic" \
   --role critic \
   --skill "<code_review-for-code-or-adr-for-adrs-or-NONE>" \
@@ -77,12 +76,7 @@ CRITIC_SPEC="$("$HELPER" render-spec "<slug>" "critic" \
   --output "review.md" \
   --template critic-review \
   --constraint "READ_ONLY_PROJECT: spot-check cited sources directly")"
-
-$ORCA_BIN orchestration worker-start \
-  --task-title "Verify: <Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]" \
-  --spec-file "$CRITIC_SPEC" \
-  --worktree <same worktree as Executor> \
-  --agent "$WORKER_AGENT" $WORKER_MODEL_ARGS --json
+# Dispatch CRITIC_SPEC via ${RUNTIME_ADAPTER_FILE} with title "Verify: <Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]".
 ```
 
 When settled, verify `"$HELPER" verify-handoff <task-slug> output "review.md"`.
@@ -92,8 +86,8 @@ When settled, verify `"$HELPER" verify-handoff <task-slug> output "review.md"`.
 - If `NEEDS_REVISION` or `REJECTED`:
   1. Increment `revision_round` (starts at `0`).
      If `revision_round > MAX_FIX_ROUNDS`, halt, release workers, and escalate to the user with `outputs/result.md` and `review.md`.
-  2. Forward only `[BLOCKER]` and `[MAJOR]` findings to the existing Executor via `$ORCA_BIN orchestration send --to "dispatch:<executor_dispatch_id>"`, wait per `WAKEUP_MODE`, then re-verify with `Critic`.
+  2. Forward only `[BLOCKER]` and `[MAJOR]` findings to the existing Executor via `${RUNTIME_ADAPTER_FILE}`, wait per `WAKEUP_MODE`, then re-verify with `Critic`.
 
 ### Step 5: Release & Deliver
-1. Release settled workers via `$ORCA_BIN orchestration worker-release --dispatch "<dispatch_id>"`.
+1. Release settled workers via `${RUNTIME_ADAPTER_FILE}`.
 2. Present the deliverable path(s), verification evidence from `review.md`, and next steps (delegating to `${CAP_SHIP}` if PR creation is needed and installed).

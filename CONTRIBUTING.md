@@ -1,6 +1,6 @@
 # Contributing
 
-Contributions that strengthen harness portability, test rigor, or verification scripts are welcome.
+Contributions that make multi-agent, multi-harness workflows and agent coordination easier to author, strengthen portability, or improve verification scripts are welcome (see [VISION.md](./VISION.md)).
 
 ## Development Workflow
 
@@ -17,5 +17,5 @@ Contributions that strengthen harness portability, test rigor, or verification s
 ## Standards for Skill Changes
 
 - Keep `SKILL.md` YAML frontmatter valid (`name` and `description` quoted or block-scalar formatted when colons appear).
-- Keep playbooks vendor-neutral and capability-based; document harness-specific differences in [docs/harness-adapters.md](./docs/harness-adapters.md).
+- Keep playbooks vendor-neutral and capability-based; document host harness differences in [docs/harness-adapters.md](./docs/harness-adapters.md) and avoid adding unnecessary coupling to any single coordinator CLI inside roles, templates, or standalone skills.
 - Every new guardrail in `pipeline-helper.sh` must include an integration test case in [tests/test-pipeline-helper.sh](./tests/test-pipeline-helper.sh).

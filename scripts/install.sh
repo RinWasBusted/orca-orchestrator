@@ -19,7 +19,7 @@ usage() {
 Usage: ./scripts/install.sh [options]
 
 Options:
-  --target <list>        Comma-separated targets: auto, universal, claude, codex, antigravity, cursor, all
+  --target <list>        Comma-separated targets: auto, universal, claude, codex, antigravity, cursor, opencode, all
                          (default: auto - installs to universal ~/.agents/skills plus detected agents)
   --packs <list>         Comma-separated modular packs: all, core, engineering, ui (default: all)
                            core:        orchestration, setup
@@ -87,13 +87,14 @@ resolve_dest_dirs() {
   local -a tokens=()
 
   if [[ "$TARGET" == "all" ]]; then
-    tokens=(universal claude codex antigravity cursor)
+    tokens=(universal claude codex antigravity cursor opencode)
   elif [[ "$TARGET" == "auto" ]]; then
     tokens=(universal)
     [[ -d "${BASE_DEST}/.claude" ]] && tokens+=(claude)
     [[ -d "${BASE_DEST}/.codex" ]] && tokens+=(codex)
     [[ -d "${BASE_DEST}/.gemini/config" ]] && tokens+=(antigravity)
     [[ -d "${BASE_DEST}/.cursor" ]] && tokens+=(cursor)
+    [[ -d "${BASE_DEST}/.config/opencode" || -d "${BASE_DEST}/.opencode" ]] && tokens+=(opencode)
   else
     IFS=',' read -ra tokens <<< "$TARGET"
   fi
@@ -112,6 +113,13 @@ resolve_dest_dirs() {
         fi
         ;;
       cursor)           dest="${BASE_DEST}/.cursor/skills" ;;
+      opencode)
+        if (( LOCAL_MODE == 1 )); then
+          dest="${BASE_DEST}/.opencode/skills"
+        else
+          dest="${BASE_DEST}/.config/opencode/skills"
+        fi
+        ;;
       *)
         echo "[ERROR] Unsupported target: '${tok}'" >&2
         exit 1
@@ -124,7 +132,7 @@ resolve_dest_dirs() {
     (( seen == 0 )) && dirs+=("$dest")
   done
 
-  printf "%s\n" "${dirs[@]}"
+  (( ${#dirs[@]} > 0 )) && printf "%s\n" "${dirs[@]}"
 }
 
 install_skill() {

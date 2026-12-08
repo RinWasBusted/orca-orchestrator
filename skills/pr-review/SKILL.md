@@ -10,17 +10,17 @@ description: >-
 
 ## Overview
 This skill guides an AI agent through an objective, evidence-based source code review (for Pull Requests or local Git diffs).
-It applies a 5-axis review standard and integrates cleanly with the Orca SDD pipeline when invoked alongside `orchestration`.
+It applies a 5-axis review standard and integrates cleanly with an orchestrated SDD pipeline when invoked alongside `orchestration`.
 
 ---
 
 ## Boundary & Precedence Rule (Avoid Conflicts with SDD Playbook)
 
-To prevent conflicts between **this skill** and **`roles/reviewer.md` inside an Orca SDD pipeline**:
+To prevent conflicts between **this skill** and **`roles/reviewer.md` inside an orchestrated SDD pipeline**:
 
-1. **Inside an Orca SDD Pipeline (`.pipeline/<slug>/` exists):**
+1. **Inside an Orchestrated SDD Pipeline (`${PIPELINE_DIR}` / compiled spec exists):**
    - **`roles/reviewer.md` is authoritative.**
-   - Follow its strictly read-only audit rules, verify against `spec.md`, spot-check `screenshots/` (when `UI_IMPACT: true`), and write the mandatory handoff to `.pipeline/<slug>/review.md` with Line 1 set to `VERDICT: SHIP | NEEDS WORK | BLOCK`.
+   - Follow its strictly read-only audit rules, verify against `spec.md`, spot-check `${PIPELINE_DIR}/screenshots/` (when `UI_IMPACT: true`), and write the mandatory handoff to `${PIPELINE_DIR}/review.md` using `review-template.md` (`verdict: SHIP | NEEDS WORK | BLOCK` YAML frontmatter preferred, legacy Line-1 `VERDICT:` also accepted).
 2. **Standalone / Ad-Hoc PR Review:**
    - Apply the full workflow below to inspect a GitHub/GitLab PR (`gh pr diff` / `glab mr diff`) or local branch diff (`git diff main...HEAD`) and report findings directly to the user.
 

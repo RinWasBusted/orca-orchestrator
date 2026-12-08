@@ -7,13 +7,13 @@ Operate strictly within your assigned workspace mode, write scope, and exit crit
 
 ## 1. Setup & Contract Verification
 
-1. Extract `PIPELINE_DIR` from `[Pipeline: <path>]`, `HELPER` from `[Helper: <path>]`, and your shard/task identifier (e.g. `[Shard: <id>]`) from your task title, then resolve workspace and config:
+1. Extract `PIPELINE_DIR` from `[Pipeline: <path>]`, `HELPER` from `[Helper: <path>]`, and your stage/shard identifier (`STAGE_ID`) from the compiled spec or task title, then resolve workspace and config (pass `"<slug>"` explicitly when running in a shared workspace):
    ```bash
-   eval "$("$HELPER" resolve)"
+   eval "$("$HELPER" resolve "${PIPELINE_SLUG:-}")"
    eval "$("$HELPER" config-env)"
    ```
 2. Read `${PIPELINE_DIR}/brief.md`, your task-specific brief at `${PIPELINE_DIR}/tasks/<task-id>.md` (if present), and any `POLICY_OVERLAYS` or skills listed in `brief.md`.
-3. Halt and message the Coordinator (`"$ORCA_BIN" orchestration ask`) if `brief.md` is missing, has unresolved `- [ ]` open questions, or leaves your `OUTPUT_PATH` / `WRITE_SCOPE` ambiguous.
+3. Halt, write `status: BLOCKED` to your assigned `OUTPUT_PATH`, and escalate via the active coordinator runtime's escalation channel (see `${RUNTIME_ADAPTER_FILE}`, or report directly if standalone) if `brief.md` is missing, has unresolved `- [ ]` open questions, or leaves your `OUTPUT_PATH` / `WRITE_SCOPE` ambiguous.
 
 ---
 

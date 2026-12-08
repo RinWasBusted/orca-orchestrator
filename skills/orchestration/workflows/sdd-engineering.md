@@ -72,10 +72,10 @@ Before starting any downstream stage, run `"$HELPER" verify-handoff <feature-slu
 
 ### Step 1: Explore, Inventory & Planning (Planner -> Gate 1)
 1. Run `eval "$("$HELPER" init <feature-slug>)"` and `"$HELPER" inventory`.
-   Record auto-detected `BASE_BRANCH` and `PR_PROVIDER`.
+   Record auto-detected `BASE_BRANCH` (and `PR_PROVIDER` surfaced by `ship`'s inventory hook when installed).
    If `MAIN_ROOT` is dirty or on a different branch than `BASE_BRANCH`, create the child worktree first or inspect via `git show <BASE_BRANCH>:...` / isolated explorer.
 2. **Deep Grounding:** Gather exact signatures, `Affected Entrypoints` (sync and async), `:L<start>-L<end>` ranges, and **Current-State Invariants** (skip deep reads in `BUILD_AND_VERIFY`).
-3. **Evaluate Architectural Impact:** Only if `inventory` found an existing ADR directory OR the change alters system architecture/auth/core dependencies/public schemas AND `${CAP_ADR}` is available, load `${CAP_ADR}` to evaluate `ADR_REQUIRED` and draft `adr-draft.md` when needed. Otherwise set `ADR_REQUIRED: false`.
+3. **Evaluate Architectural Impact:** Only if `adr`'s inventory hook found existing ADRs OR the change alters system architecture/auth/core dependencies/public schemas AND `${CAP_ADR}` is available, load `${CAP_ADR}` to evaluate `ADR_REQUIRED` and draft `adr-draft.md` when needed (`adr`'s `pipeline-hook.sh` owns Gate 1 `adr-draft.md` checks). Otherwise set `ADR_REQUIRED: false`.
 4. Draft `${PIPELINE_DIR}/spec.md` from `${TEMPLATES_DIR}/spec-template.md`, setting `GATE_1_MODE` to `${GATE_1_DEFAULT}` (unless explicitly overridden by the user), `UI_IMPACT`, `SCREENSHOTS_REQUIRED` (set `false` for headless component libraries or environments without browser E2E), `PROJECT_RULES`, `REQUIRED_SKILLS`, and `VERIFICATION_COMMANDS`.
 5. Run `"$HELPER" verify-handoff <feature-slug> spec`, present the **Gate 1 Review Digest**, and wait for explicit human approval (unless `GATE_1_MODE` is `auto_if_no_open_questions` with zero unresolved `- [ ]` items):
    > **Gate 1 Review Digest (Present to Human):**
@@ -87,9 +87,10 @@ Before starting any downstream stage, run `"$HELPER" verify-handoff <feature-slu
 
 ### Steps 2-5: Worker Dispatch Pipeline
 
-Compile one self-contained worker spec per stage using `"$HELPER" render-spec` (inlining the role contract, stage constraints, resolved `REQUIRED_SKILLS`, and canonical report template from `${TEMPLATES_DIR}/`), then launch and wait according to `WAKEUP_MODE` in `${HARNESS_ADAPTER_FILE}`:
+Resolve each stage's role via `eval "$("$HELPER" resolve-role "<config-role>")"`, compile one self-contained worker spec via `"$HELPER" render-spec` (inlining the role contract, stage constraints, resolved `REQUIRED_SKILLS`, and canonical report template from `${TEMPLATES_DIR}/`), and launch/wait according to `${RUNTIME_ADAPTER_FILE}` and `WAKEUP_MODE` in `${HARNESS_ADAPTER_FILE}`:
 
 ```bash
+eval "$("$HELPER" resolve-role "<config-role>")"
 SPEC_FILE="$("$HELPER" render-spec "<slug>" "<stage-id>" \
   --role "<role>" \
   --skill "<skills-for-stage>" \
@@ -97,18 +98,15 @@ SPEC_FILE="$("$HELPER" render-spec "<slug>" "<stage-id>" \
   --output "<output-file>" \
   --template "<report-template>" \
   --constraint "<stage-constraints>")"
-
-$ORCA_BIN orchestration worker-start \
-  --task-title "<Task Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]" \
-  --spec-file "$SPEC_FILE" \
-  --worktree <worktree_args> \
-  --agent "$AGENT" $MODEL_ARGS --json
+# Dispatch SPEC_FILE via ${RUNTIME_ADAPTER_FILE} using $AGENT, $MODEL_ARGS, <worktree_args>,
+# and title "<Task Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]".
 ```
 
 **Config-Driven Role Profiles & Quota Fallback:**
-- Resolve primary `AGENT` and `MODEL_ARGS` from `config-env` (`TESTER_RED_*`, `SDD_CODER_*`, `TESTER_*`, `REVIEWER_*`).
-- On quota/rate-limit exhaustion before handoff is written, query `"$HELPER" role-chain <role>` (`tester_red`, `sdd_coder`, `tester`, `reviewer`), release the stalled dispatch while **keeping `<worktree_handle>`** and **without incrementing `fix_round`**, and re-launch on the next tier in the chain.
+- Resolve primary or fallback `AGENT` / `MODEL_ARGS` via `"$HELPER" resolve-role <role> --tier <n>` (`tester_red`, `sdd_coder`, `tester`, `reviewer`; unset roles inherit from `coder`/`tester`/`worker` automatically).
+- On quota/rate-limit exhaustion before handoff is written, release the stalled dispatch via `${RUNTIME_ADAPTER_FILE}` while **keeping `<worktree_handle>`** and **without incrementing `fix_round`**, advance `--tier`, and re-launch.
 - Update `<coder_dispatch_id>` when re-launching Coder, and escalate to the user if all configured tiers exhaust quota.
+- Note: `adr`, `ui-verify`/`rn-testing`, and `ship` own their domain hooks (`scripts/pipeline-hook.sh` for `adr-draft.md` and screenshot checks); `verify-handoff` executes them automatically when attached.
 
 | Step | Stage (`stage-id`) | Config Role | `--role` / `--template` | `--output` | Explicit `--skill` Wiring & Key `--constraint` | `--worktree` Arguments | Post-Turn Verification |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -121,12 +119,7 @@ $ORCA_BIN orchestration worker-start \
 Triggered when Tester Phase 2 reports `STATUS: FAIL` OR Reviewer issues `NEEDS WORK` / `BLOCK`:
 1. Increment `fix_round` (starts at `0`).
    If `fix_round > MAX_FIX_ROUNDS`, **halt immediately**, release active workers, and escalate to the human partner with the diff summary, `test-results.md`, and `review.md`.
-2. Forward findings to the existing Coder worker and wait per `WAKEUP_MODE`:
-   ```bash
-   $ORCA_BIN orchestration send --to "dispatch:<coder_dispatch_id>" \
-     --subject "Fix Round <fix_round> Required" \
-     --body "Verification failed. Read ${PIPELINE_DIR}/<test-results.md|review.md>: <concise_summary>. Fix the implementation (never alter Tester's Phase 1 tests), run scoped checks, and append Fix Round <fix_round> Updates to ${PIPELINE_DIR}/changes.md."
-   ```
+2. Forward findings to the existing Coder worker via `${RUNTIME_ADAPTER_FILE}` (subject `"Fix Round <fix_round> Required"`, instructing Coder to read `${PIPELINE_DIR}/<test-results.md|review.md>`, fix the implementation without altering Phase 1 tests, run scoped checks, and append `## Fix Round <fix_round> Updates` to `${PIPELINE_DIR}/changes.md`) and wait per `WAKEUP_MODE`.
 3. **Smart Re-Verification Routing:**
    - If triggered by **Tester Phase 2 `STATUS: FAIL`** OR Reviewer set **`RETEST_E2E_REQUIRED: true`**, re-run **Step 4 (Tester Phase 2)** -> **Step 5 (Reviewer)**.
    - If triggered by **Reviewer with `RETEST_E2E_REQUIRED: false`**, run scoped `"$HELPER" run-checks all [target_dir]` (and `anti-tamper` if `FULL_SDD`) and route **directly to Step 5 (Reviewer)** for incremental re-review.
@@ -139,6 +132,6 @@ When Reviewer issues `VERDICT: SHIP`:
    - When `ALLOW_COORDINATOR_HOTFIX` is `false` (default), route the fix back through Step 6 (`Coder` -> `Tester P2` if needed -> incremental `Reviewer`).
    - When `ALLOW_COORDINATOR_HOTFIX` is `true`, trivial single-line polish may be applied directly with a scoped re-check; behavioral defects still route through Step 6.
 4. Once approved (**Gate 2**):
-   - Release settled workers via `$ORCA_BIN orchestration worker-release --dispatch "<dispatch_id>"`.
-   - If `${CAP_SHIP}` is installed, follow `${CAP_SHIP}` to create the PR/MR (using auto-detected `PR_PROVIDER`) and clean up the worktree and `${PIPELINE_DIR}` after merge.
+   - Release settled workers via `${RUNTIME_ADAPTER_FILE}`.
+   - If `${CAP_SHIP}` is installed, follow `${CAP_SHIP}` (`ship`'s `scripts/pipeline-hook.sh detect-provider` resolves `PR_PROVIDER`) to create the PR/MR and clean up the worktree and `${PIPELINE_DIR}` after merge.
    - Otherwise, guide the user to open a PR/MR using `${PIPELINE_DIR}/pr-body.md` and clean up the worktree after merge.

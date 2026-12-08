@@ -1,19 +1,27 @@
 # Creating Custom Workflows
 
-`orca-orchestrator` discovers user-defined workflows automatically without editing [skills/orchestration/SKILL.md](../skills/orchestration/SKILL.md).
+Making **workflows** and **agent coordination** easy to create across harnesses is a primary goal of `orca-orchestrator` (see [VISION.md](../VISION.md)).
+The framework discovers user-defined workflows automatically without editing [skills/orchestration/SKILL.md](../skills/orchestration/SKILL.md).
 Any workflow you add plugs straight into the same Coordinator router, `render-spec` compiler, `role-chain` quota fallback, worktree hydration, and `verify-handoff` gates used by the built-in workflows.
+
+> [!NOTE]
+> Today, stage dispatch runs through `${RUNTIME_ADAPTER_FILE}` ([runtimes/orca.md](../skills/orchestration/runtimes/orca.md)), which maps worker launches onto `$ORCA_BIN orchestration ...` as the current default coordinator runtime.
+> Keep your workflow contracts, roles, skills, and report templates focused on **coordination semantics** so they stay portable as flexible coordinator backends are added later.
 
 ---
 
 ## 1. Where to Put a Custom Workflow
 
-Choose one of two locations:
+Choose one of three locations:
 
-1. **Zero-Config Drop-In (Single Machine):**
+1. **Zero-Config User Drop-In (Single Machine):**
    - Save your workflow Markdown file at `~/.config/orchestration/workflows/<my-workflow>.md`.
    - It is auto-discovered immediately with zero changes to `config.json`.
-2. **Shareable Workflow Pack (Team or Git Repo):**
-   - Create a folder containing a `workflows/` subdirectory (for example, `~/my-workflows/workflows/<my-workflow>.md`) and optionally sibling `roles/` and `templates/` directories.
+2. **Project-Local Drop-In (Per Git Repository):**
+   - Save your workflow inside `<repo>/.orchestration/workflows/<my-workflow>.md` (plus optional `.orchestration/roles/` and `.orchestration/templates/`).
+   - Anyone running inside that repository discovers it automatically.
+3. **Shareable Workflow Pack (Team or External Pack Repo):**
+   - Create a folder containing a `workflows/` subdirectory (for example, `~/my-workflows/workflows/<my-workflow>.md`) and optionally sibling `roles/` and `templates/` directories (`render-spec --role` and `--template` resolve assets directly from registered packs, `~/.config/orchestration/`, and `<repo>/.orchestration/`).
    - Register the pack root in `~/.config/orchestration/config.json`:
      ```json
      {
@@ -67,7 +75,7 @@ A workflow file is pure **Coordinator wiring**: it defines stages and maps each 
     }
   }
   ```
-- Query `"$HELPER" role-chain <role-key>` before dispatching so quota/rate-limit fallback works automatically.
+- Resolve `AGENT` and `MODEL_ARGS` cleanly via `eval "$("$HELPER" resolve-role <role-key> [--tier <n>])"`, or inspect all tiers via `"$HELPER" role-chain <role-key>`, so quota/rate-limit fallback works automatically.
 
 ### 3.2 Worker Role Contracts (`--role`)
 - Reuse any thin built-in role inside `skills/orchestration/roles/`:
@@ -76,7 +84,7 @@ A workflow file is pure **Coordinator wiring**: it defines stages and maps each 
   - `coder` - reuse-first software implementer in a Git worktree
   - `tester` - Blind Red TDD and independent verification QA engineer
   - `reviewer` - read-only 4-pillar SDD diff auditor
-- Or pass a `custom_roles` key name or an explicit `/path/to/custom-role.md` file to `render-spec --role`.
+- Or pass a `custom_roles` key name, a role name from `workflow_packs` / `~/.config/orchestration/roles/` / `<repo>/.orchestration/roles/`, or an explicit `/path/to/custom-role.md` file to `render-spec --role`.
 
 ### 3.3 Explicit Per-Stage Skills (`--skill`)
 - The workflow file owns **which stage receives which skills** via repeatable or comma-separated `--skill` flags on `render-spec`:
@@ -93,7 +101,7 @@ A workflow file is pure **Coordinator wiring**: it defines stages and maps each 
   - `changes` -> `changes.md`, verified with `verify-handoff <slug> coder`
   - `test-results` -> `test-results.md`, verified with `verify-handoff <slug> tester-p2`
   - `review` -> `review.md`, verified with `verify-handoff <slug> reviewer`
-- You can also pass `--template /path/to/my-template.md`.
+- You can also pass a template name from `workflow_packs` / `~/.config/orchestration/templates/` / `<repo>/.orchestration/templates/` or an explicit `--template /path/to/my-template.md`.
   Keep YAML frontmatter starting with `status: DONE | BLOCKED | FAILED` or `verdict: APPROVED | NEEDS_REVISION | REJECTED` so `"$HELPER" verify-handoff <slug> output <file>` validates it out of the box (including Anti-Empty-Pass evidence checks).
 
 ---
@@ -124,14 +132,15 @@ Use this workflow when `WORKFLOW_MODE` is **`ARENA_BAKEOFF`** (high-ambiguity ar
 ## 2. Step-by-Step Lifecycle
 
 ### Step 1: Frame Contract & Rubric
-1. Run `eval "$("$HELPER" init <slug>)"` and `"$HELPER" inventory`.
+1. Run `eval "$("$HELPER" config-env)"`, `eval "$("$HELPER" init <slug>)"`, and `"$HELPER" inventory`.
 2. Write `${PIPELINE_DIR}/brief.md` with the shared task contract (for candidates) and `${PIPELINE_DIR}/tasks/rubric.md` with 3 to 6 gradeable scoring criteria (for the judge only).
 3. Run `"$HELPER" verify-handoff <slug> brief`.
 
 ### Step 2: Fan Out Candidates in Parallel
-Compile one spec per candidate and launch them concurrently in separate `new-child` worktrees:
+Resolve role profiles (`resolve-role`), compile one spec per candidate, and launch them concurrently in separate `new-child` worktrees via `${RUNTIME_ADAPTER_FILE}`:
 
 ```bash
+eval "$("$HELPER" resolve-role sdd_coder)"
 SPEC_A="$("$HELPER" render-spec "<slug>" "candidate-a" \
   --role executor \
   --skill "adr" \
@@ -140,14 +149,12 @@ SPEC_A="$("$HELPER" render-spec "<slug>" "candidate-a" \
   --template output \
   --constraint "Produce one complete candidate solution in your worktree and document rejected alternatives in outputs/candidate-a.md")"
 
-$ORCA_BIN orchestration worker-start \
-  --task-title "[Arena A] <Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]" \
-  --spec-file "$SPEC_A" \
-  --worktree new-child --base-branch "<BASE_BRANCH>" --name "arena/<slug>-a" \
-  --agent "$SDD_CODER_AGENT" $SDD_CODER_MODEL_ARGS --json
+# Launch SPEC_A via ${RUNTIME_ADAPTER_FILE} using $AGENT, $MODEL_ARGS,
+# worktree new-child --base-branch "<BASE_BRANCH>" --name "arena/<slug>-a",
+# and title "[Arena A] <Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]".
 ```
 
-Repeat for `candidate-b` using a distinct profile/model family, then wait per `WAKEUP_MODE`.
+Repeat for `candidate-b` using `eval "$("$HELPER" resolve-role worker)"` (distinct profile/model family), then wait per `WAKEUP_MODE`.
 Verify both outputs with `"$HELPER" verify-handoff <slug> output "outputs/candidate-a.md"` and `"outputs/candidate-b.md"`.
 
 ### Step 3: Cross-Family Judge & Synthesis

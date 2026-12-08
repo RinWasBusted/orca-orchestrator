@@ -60,11 +60,12 @@ Before committing UI changes, enforce these 5 rules:
 
 ## 4. Multi-Viewport Screenshot Capture & 5-Point Visual Rubric
 
-1. **Capture Screenshots:** Wait for network idle and fonts ready, then save PNGs into `${PIPELINE_DIR}/screenshots/` (or a local artifact folder when standalone):
+1. **Capture Screenshots:** Wait for network idle and fonts ready, ensure `${PIPELINE_DIR}/screenshots/` exists (`mkdir -p "${PIPELINE_DIR}/screenshots"` when orchestrated), then save PNGs into `${PIPELINE_DIR}/screenshots/` (or a local artifact folder when standalone):
    - `01-primary-default.png` (primary viewport, e.g. Desktop `1440x900`)
    - `02-responsive-default.png` (responsive viewport, e.g. Mobile `390x844`)
    - `03-interactive-state.png` (modal/form/active interaction)
    - `04-empty-or-error-state.png` (empty/loading/error feedback)
+   When invoked inside an orchestrated pipeline, this skill's `scripts/pipeline-hook.sh` owns `UI_IMPACT` Gate 1 warnings and `tester-p2` screenshot enforcement.
 2. **Visual Inspection (When Multimodal Image Reading Is Available):**
    Evaluate each screenshot against the **5-Point Visual Rubric**:
    1. **Layout & Boundaries:** Zero overlapping text, clipped buttons, or edge/safe-area collisions.

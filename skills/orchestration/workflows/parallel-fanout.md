@@ -31,10 +31,7 @@ flowchart LR
 ## 2. Step-by-Step Execution Lifecycle
 
 ### Step 1: Initialize Run, Partition Shards & Write `brief.md`
-1. Run `eval "$("$HELPER" init <task-slug>)"` and create an Orca Run:
-   ```bash
-   $ORCA_BIN orchestration run-create --objective "<concise goal>" --json
-   ```
+1. Run `eval "$("$HELPER" init <task-slug>)"` and create a Run using `${RUNTIME_ADAPTER_FILE}` (when using runtime task tracking).
 2. Run `"$HELPER" inventory` to inspect the workspace surface without deep-reading every file upfront.
 3. Draft `${PIPELINE_DIR}/brief.md` from `${TEMPLATES_DIR}/brief-template.md` (`WORKFLOW_MODE: PARALLEL_FANOUT`).
    Define explicit, non-overlapping shards (`shard-1`, `shard-2`, ..., `shard-N`).
@@ -46,9 +43,10 @@ flowchart LR
 
 ### Step 2: Concurrent Worker Dispatch
 Every shard receives **only** the explicit skills listed on its row in `brief.md` Section 3 (capability slots such as `code_review`, `adr`, `ui_web`, or concrete installed skill names such as `security-review`; use `NONE` when no extra skill applies).
-For each shard, compile a self-contained spec with `"$HELPER" render-spec` (wiring `executor` + that shard's exact `--skill` list + `output` template + `WRITE_SCOPE`), then launch all independent shard workers in parallel using `FAST_WORKER_AGENT` / `FAST_WORKER_MODEL_ARGS` (or `CODER_AGENT` / `CODER_MODEL_ARGS` for code-heavy shards) and wait per `WAKEUP_MODE` in `${HARNESS_ADAPTER_FILE}`:
+For each shard, resolve its agent via `eval "$("$HELPER" resolve-role <fast_worker|coder>)"`, compile a self-contained spec with `"$HELPER" render-spec` (wiring `executor` + that shard's exact `--skill` list + `output` template + `WRITE_SCOPE`), launch all independent shard workers in parallel via `${RUNTIME_ADAPTER_FILE}`, and wait per `WAKEUP_MODE` in `${HARNESS_ADAPTER_FILE}`:
 
 ```bash
+eval "$("$HELPER" resolve-role "<fast_worker|coder>")"
 SPEC_FILE="$("$HELPER" render-spec "<slug>" "<shard-id>" \
   --role executor \
   --skill "<shard-skills-or-NONE>" \
@@ -57,27 +55,25 @@ SPEC_FILE="$("$HELPER" render-spec "<slug>" "<shard-id>" \
   --output "outputs/<shard-id>.md" \
   --template output \
   --constraint "WRITE_SCOPE: <READ_ONLY_PROJECT | disjoint paths>")"
-
-$ORCA_BIN orchestration worker-start \
-  --task-title "[Shard: <shard-id>] <Short Objective> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]" \
-  --spec-file "$SPEC_FILE" \
-  --worktree <current | new-child --base-branch <BASE_BRANCH> --name "fanout/<slug>-<shard-id>"> \
-  --agent "$FAST_WORKER_AGENT" $FAST_WORKER_MODEL_ARGS --json
+# Launch via ${RUNTIME_ADAPTER_FILE} using $AGENT, $MODEL_ARGS,
+# worktree <current | new-child --base-branch <BASE_BRANCH> --name "fanout/<slug>-<shard-id>">,
+# and title "[Shard: <shard-id>] <Short Objective> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]".
 ```
 
-If using task graphs, create tasks first with `task-create` and pass `--task <task_id>`.
+If using task graphs, register tasks via `${RUNTIME_ADAPTER_FILE}` first.
 Track each `<shard-id>` -> `<dispatch_id>` and `<output_path>`.
 
 ### Step 3: Collect & Anti-Empty-Pass Check
 As workers complete:
 1. Run `"$HELPER" verify-handoff <task-slug> output "outputs/<shard-id>.md"` for every finished shard.
 2. Reject any shard whose output is empty, missing `STATUS: DONE`, or lacks concrete verifiable evidence/counts.
-3. If a shard reports `STATUS: BLOCKED` / `STATUS: FAILED` or exhausts quota, either advance to the next tier from `"$HELPER" role-chain <fast_worker|coder>` or send targeted guidance via `send --to "dispatch:<id>"`.
+3. If a shard reports `STATUS: BLOCKED` / `STATUS: FAILED` or exhausts quota, either advance with `"$HELPER" resolve-role <fast_worker|coder> --tier <n>` or send targeted guidance via `${RUNTIME_ADAPTER_FILE}`.
 
 ### Step 4: Grounded Cross-Check & Synthesis (`Critic`)
 Once all shards reach `STATUS: DONE`:
-1. Compile and dispatch **one** `Critic` worker (`WORKER_AGENT` / `WORKER_MODEL_ARGS`) using `critic` + `critic-review` template (pass `--skill code_review` for code/security-audit fan-outs, or omit `--skill` for pure research/doc synthesis):
+1. Resolve `reviewer`/`worker` via `"$HELPER" resolve-role worker`, compile **one** `Critic` worker spec (`critic` + `critic-review` template; pass `--skill code_review` for code/security-audit fan-outs, or omit `--skill` for pure research/doc synthesis), and launch via `${RUNTIME_ADAPTER_FILE}` on `--worktree current`:
    ```bash
+   eval "$("$HELPER" resolve-role worker)"
    CRITIC_SPEC="$("$HELPER" render-spec "<slug>" "critic" \
      --role critic \
      --skill "<code_review-for-code-audits-or-NONE>" \
@@ -85,12 +81,7 @@ Once all shards reach `STATUS: DONE`:
      --output "review.md" \
      --template critic-review \
      --constraint "READ_ONLY_PROJECT: inspect primary sources and outputs/*.md; synthesize final-report.md if APPROVED")"
-
-   $ORCA_BIN orchestration worker-start \
-     --task-title "[Critique & Synthesize] <Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]" \
-     --spec-file "$CRITIC_SPEC" \
-     --worktree current \
-     --agent "$WORKER_AGENT" $WORKER_MODEL_ARGS --json
+   # Launch via ${RUNTIME_ADAPTER_FILE} with title "[Critique & Synthesize] <Title> [Pipeline: ${PIPELINE_DIR}] [Helper: ${HELPER}]".
    ```
    Wait per `WAKEUP_MODE`.
 2. `Critic` cross-checks all `${PIPELINE_DIR}/outputs/<shard-id>.md` files against primary sources, writes `${PIPELINE_DIR}/review.md`, and compiles `${PIPELINE_DIR}/final-report.md` when `APPROVED`.
@@ -99,7 +90,7 @@ Once all shards reach `STATUS: DONE`:
    - If `revision_round > MAX_FIX_ROUNDS`, halt and escalate the unresolved discrepancy to the user.
 
 ### Step 5: Release & Deliver
-1. Release all settled workers via `$ORCA_BIN orchestration worker-release --dispatch "<dispatch_id>"`.
+1. Release all settled workers via `${RUNTIME_ADAPTER_FILE}`.
 2. If shards produced isolated Git worktrees with code/file edits, present the diff/merge plan for user confirmation before merging.
 3. Present the concise executive synthesis to the user with clickable links to `${PIPELINE_DIR}/final-report.md` and `${PIPELINE_DIR}/outputs/*.md`.
 4. **If handing off findings to a downstream `SDD_ENGINEERING` Coordinator:** Point ONLY to `${PIPELINE_DIR}/final-report.md` (not raw overlapping shard reports) and declare `GATE_1_MODE` explicitly.

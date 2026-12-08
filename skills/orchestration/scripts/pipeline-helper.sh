@@ -11,9 +11,10 @@ OS_NAME="$(uname -s 2>/dev/null || echo Linux)"
 
 expand_tilde() {
   local p="${1:-}"
-  if [[ "$p" == "~" ]]; then
+  local tilde="~"
+  if [[ "$p" == "$tilde" ]]; then
     printf "%s" "$HOME"
-  elif [[ "$p" == "~/"* ]]; then
+  elif [[ "$p" == "${tilde}/"* ]]; then
     printf "%s/%s" "$HOME" "${p#~/}"
   else
     printf "%s" "$p"
@@ -37,8 +38,15 @@ run_json_helper() {
     use_rt="python3"
   fi
 
+  local repo_root_env=""
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    repo_root_env="$(git worktree list --porcelain | head -n 1 | sed 's/^worktree //' 2>/dev/null || pwd)"
+  else
+    repo_root_env="$(pwd)"
+  fi
+
   if [[ "$use_rt" == "node" ]]; then
-    ORCA_HELPER_SKILL_DIR="$SKILL_DIR" node - "$CONFIG_FILE" "$mode" "$@" <<'NODE_EOF'
+    ORCA_HELPER_SKILL_DIR="$SKILL_DIR" ORCA_HELPER_REPO_ROOT="$repo_root_env" node - "$CONFIG_FILE" "$mode" "$@" <<'NODE_EOF'
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -47,6 +55,7 @@ const cfgPath = process.argv[2];
 const mode = process.argv[3];
 const args = process.argv.slice(4);
 const skillDir = process.env.ORCA_HELPER_SKILL_DIR || "";
+const repoRoot = process.env.ORCA_HELPER_REPO_ROOT || "";
 const siblingSkillsRoot = skillDir ? path.dirname(skillDir) : "";
 const cfgDir = path.dirname(cfgPath);
 
@@ -88,6 +97,7 @@ const DEFAULT_SKILL_ROOTS = [
   "~/.claude/skills",
   "~/.codex/skills",
   "~/.cursor/skills",
+  "~/.config/opencode/skills",
 ];
 
 const DEFAULT_PLUGIN_ROOTS = [
@@ -253,6 +263,91 @@ const parseWorkflowMeta = (filePath, sourceLabel) => {
   return { mode: modeVal, source: sourceLabel, workspace_default: wsDefault, summary, path: filePath };
 };
 
+const ROLE_FALLBACK_PARENT = {
+  sdd_coder: "coder",
+  coder: "worker",
+  tester_red: "tester",
+  tester: "worker",
+  reviewer: "worker",
+  fast_worker: "worker",
+};
+
+const resolveRoleObj = (roleName) => {
+  const direct = getPath(cfg, `roles.${roleName}`, null) || getPath(cfg, `custom_roles.${roleName}`, null);
+  if (direct) return direct;
+  let cur = ROLE_FALLBACK_PARENT[roleName];
+  const seen = new Set([roleName]);
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const parentObj = getPath(cfg, `roles.${cur}`, null) || getPath(cfg, `custom_roles.${cur}`, null);
+    if (parentObj) return parentObj;
+    cur = ROLE_FALLBACK_PARENT[cur];
+  }
+  return null;
+};
+
+const checkWorkflowFrontmatter = (filePath) => {
+  let raw = "";
+  try {
+    raw = fs.readFileSync(filePath, "utf8");
+  } catch {
+    return ["unreadable"];
+  }
+  const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!fm) return ["frontmatter"];
+  const block = fm[1];
+  const missing = [];
+  if (!/^mode:\s*\S+/m.test(block)) missing.push("mode");
+  if (!/^workspace_default:\s*\S+/m.test(block)) missing.push("workspace_default");
+  if (!/^summary:\s*\S+/m.test(block)) missing.push("summary");
+  return missing;
+};
+
+const collectPackRoots = () => {
+  const roots = [];
+  if (repoRoot) {
+    const repoCfgDir = path.join(repoRoot, ".orchestration");
+    if (fs.existsSync(repoCfgDir) && fs.statSync(repoCfgDir).isDirectory()) {
+      roots.push(repoCfgDir);
+    }
+  }
+  if (fs.existsSync(cfgDir) && fs.statSync(cfgDir).isDirectory()) {
+    roots.push(cfgDir);
+  }
+  const cfgPacks = getPath(cfg, "workflow_packs", []);
+  if (Array.isArray(cfgPacks)) {
+    for (const p of cfgPacks) {
+      const exp = expand(p);
+      if (exp && fs.existsSync(exp) && fs.statSync(exp).isDirectory()) {
+        roots.push(exp);
+      }
+    }
+  }
+  if (skillDir && fs.existsSync(skillDir)) {
+    roots.push(skillDir);
+  }
+  return roots;
+};
+
+const resolvePackAsset = (kind, name) => {
+  if (!name) return "";
+  const candidates =
+    kind === "templates" ? [`${name}-template.md`, `${name}.md`, name] : [`${name}.md`, name];
+  for (const root of collectPackRoots()) {
+    const subDir = path.join(root, kind);
+    if (!fs.existsSync(subDir)) continue;
+    for (const cand of candidates) {
+      const full = path.join(subDir, cand);
+      try {
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) return full;
+      } catch {
+        // ignore stat errors
+      }
+    }
+  }
+  return "";
+};
+
 const collectWorkflows = () => {
   const byMode = new Map();
   const packDirs = [];
@@ -281,6 +376,12 @@ const collectWorkflows = () => {
   const userDropIn = path.join(cfgDir, "workflows");
   if (fs.existsSync(userDropIn) && fs.statSync(userDropIn).isDirectory()) {
     candidatePackDirs.push({ dir: userDropIn, label: "user-workflows" });
+  }
+  if (repoRoot) {
+    const repoDropIn = path.join(repoRoot, ".orchestration", "workflows");
+    if (fs.existsSync(repoDropIn) && fs.statSync(repoDropIn).isDirectory()) {
+      candidatePackDirs.push({ dir: repoDropIn, label: "repo-workflows" });
+    }
   }
 
   const seenDirs = new Set();
@@ -322,7 +423,7 @@ if (mode === "get") {
 
 if (mode === "role-chain") {
   const roleName = args[0];
-  const roleObj = getPath(cfg, `roles.${roleName}`, null) || getPath(cfg, `custom_roles.${roleName}`, null);
+  const roleObj = resolveRoleObj(roleName);
   const profiles = getPath(cfg, "profiles", {});
   const names = [];
   if (roleObj && roleObj.profile) names.push(roleObj.profile);
@@ -336,6 +437,34 @@ if (mode === "role-chain") {
     const prof = profiles[pname];
     if (prof && prof.agent) {
       process.stdout.write(`${pname}|${prof.agent}|${prof.args || ""}\n`);
+    }
+  }
+  process.exit(0);
+}
+
+if (mode === "resolve-pack-asset") {
+  const resolved = resolvePackAsset(args[0], args[1]);
+  if (resolved) {
+    process.stdout.write(resolved);
+    process.exit(0);
+  }
+  process.exit(1);
+}
+
+if (mode === "list-cap-dirs") {
+  const extraKeys =
+    cfg && cfg.capabilities && typeof cfg.capabilities === "object"
+      ? Object.keys(cfg.capabilities).filter((k) => !KNOWN_CAP_KEYS.includes(k))
+      : [];
+  const seenDirs = new Set();
+  for (const k of [...KNOWN_CAP_KEYS, ...extraKeys]) {
+    const res = resolveCapability(k);
+    if (res.path) {
+      const d = path.dirname(res.path);
+      if (!seenDirs.has(d)) {
+        seenDirs.add(d);
+        process.stdout.write(d + "\n");
+      }
     }
   }
   process.exit(0);
@@ -406,6 +535,7 @@ if (mode === "dump-flat") {
   out.HARNESS_ADAPTER = String(getPath(cfg, "harness.adapter", out.HARNESS_NAME === "antigravity" ? "antigravity" : "generic"));
   out.RUNTIME_BACKEND = String(getPath(cfg, "runtime.backend", "orca"));
   out.RUNTIME_CLI_CMD = String(getPath(cfg, "runtime.cli_command", "auto"));
+  out.RUNTIME_ADAPTER = String(getPath(cfg, "runtime.adapter", ""));
   out.PIPELINE_ROOT_SPEC = String(getPath(cfg, "pipeline.root", ".pipeline"));
   out.DEFAULT_SDD_MODE = String(getPath(cfg, "workflow.default_sdd_mode", "FULL_SDD"));
   out.MAX_FIX_ROUNDS = String(getPath(cfg, "workflow.max_fix_rounds", 2));
@@ -428,7 +558,7 @@ if (mode === "dump-flat") {
     REVIEWER: "reviewer",
   };
   for (const [envPrefix, roleKey] of Object.entries(roleMap)) {
-    const r = getPath(cfg, `roles.${roleKey}`, null);
+    const r = resolveRoleObj(roleKey);
     const prof = r && r.profile ? profiles[r.profile] : null;
     out[`${envPrefix}_AGENT`] = prof && prof.agent ? String(prof.agent) : "";
     out[`${envPrefix}_MODEL_ARGS`] = prof && prof.args ? String(prof.args) : "";
@@ -475,6 +605,34 @@ if (mode === "doctor-data") {
   for (const [pname, p] of Object.entries(profiles)) {
     process.stdout.write(`PROFILE\t${pname}\t${p.agent || ""}\t\t\n`);
   }
+  const checkRoleEntries = (obj, isCustom) => {
+    if (!obj || typeof obj !== "object") return;
+    for (const [rname, r] of Object.entries(obj)) {
+      if (!r || typeof r !== "object") continue;
+      const issues = [];
+      if (!r.profile || !profiles[r.profile]) {
+        issues.push(`unknown profile '${r.profile || ""}'`);
+      }
+      if (Array.isArray(r.fallback)) {
+        for (const fb of r.fallback) {
+          if (!profiles[fb]) issues.push(`unknown fallback profile '${fb}'`);
+        }
+      }
+      if (isCustom) {
+        const promptExp = expand(r.prompt);
+        if (!promptExp || !fs.existsSync(promptExp)) {
+          issues.push(`missing prompt file '${r.prompt || ""}'`);
+        }
+      }
+      if (issues.length > 0) {
+        process.stdout.write(`ROLE_CHECK\t${rname}\twarn\t${issues.join("; ")}\t\n`);
+      } else {
+        process.stdout.write(`ROLE_CHECK\t${rname}\tok\tprofile '${r.profile}'\t\n`);
+      }
+    }
+  };
+  checkRoleEntries(getPath(cfg, "roles", {}), false);
+  checkRoleEntries(getPath(cfg, "custom_roles", {}), true);
   const caps = getPath(cfg, "capabilities", {});
   for (const cname of Object.keys(caps)) {
     const res = resolveCapability(cname);
@@ -485,19 +643,24 @@ if (mode === "doctor-data") {
   for (const wf of workflows) {
     if (wf.source !== "builtin") {
       process.stdout.write(`WORKFLOW\t${wf.mode}\t${wf.source}\t${wf.path}\t\n`);
+      const missing = checkWorkflowFrontmatter(wf.path);
+      if (missing.length > 0) {
+        process.stdout.write(`WORKFLOW_WARN\t${wf.mode}\t${wf.source}\t${wf.path}\t${missing.join(",")}\n`);
+      }
     }
   }
   process.exit(0);
 }
 NODE_EOF
   elif [[ "$use_rt" == "python3" ]]; then
-    ORCA_HELPER_SKILL_DIR="$SKILL_DIR" python3 - "$CONFIG_FILE" "$mode" "$@" <<'PY_EOF'
+    ORCA_HELPER_SKILL_DIR="$SKILL_DIR" ORCA_HELPER_REPO_ROOT="$repo_root_env" python3 - "$CONFIG_FILE" "$mode" "$@" <<'PY_EOF'
 import json, os, re, sys
 
 cfg_path = sys.argv[1]
 mode = sys.argv[2]
 args = sys.argv[3:]
 skill_dir = os.environ.get("ORCA_HELPER_SKILL_DIR", "")
+repo_root = os.environ.get("ORCA_HELPER_REPO_ROOT", "")
 sibling_skills_root = os.path.dirname(skill_dir) if skill_dir else ""
 cfg_dir = os.path.dirname(cfg_path)
 
@@ -531,6 +694,7 @@ DEFAULT_SKILL_ROOTS = [
     "~/.claude/skills",
     "~/.codex/skills",
     "~/.cursor/skills",
+    "~/.config/opencode/skills",
 ]
 
 DEFAULT_PLUGIN_ROOTS = [
@@ -659,6 +823,80 @@ def parse_workflow_meta(file_path, source_label):
         summary = hd.group(1).strip() if hd else stem
     return {"mode": mode_val, "source": source_label, "workspace_default": ws_default, "summary": summary, "path": file_path}
 
+ROLE_FALLBACK_PARENT = {
+    "sdd_coder": "coder",
+    "coder": "worker",
+    "tester_red": "tester",
+    "tester": "worker",
+    "reviewer": "worker",
+    "fast_worker": "worker",
+}
+
+def resolve_role_obj(role_name):
+    direct = get_path(cfg, f"roles.{role_name}", None) or get_path(cfg, f"custom_roles.{role_name}", None)
+    if isinstance(direct, dict):
+        return direct
+    cur = ROLE_FALLBACK_PARENT.get(role_name)
+    seen = {role_name}
+    while cur and cur not in seen:
+        seen.add(cur)
+        parent_obj = get_path(cfg, f"roles.{cur}", None) or get_path(cfg, f"custom_roles.{cur}", None)
+        if isinstance(parent_obj, dict):
+            return parent_obj
+        cur = ROLE_FALLBACK_PARENT.get(cur)
+    return None
+
+def check_workflow_frontmatter(file_path):
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            raw = f.read()
+    except OSError:
+        return ["unreadable"]
+    fm = re.match(r"^---\r?\n([\s\S]*?)\r?\n---", raw)
+    if not fm:
+        return ["frontmatter"]
+    block = fm.group(1)
+    missing = []
+    if not re.search(r"^mode:\s*\S+", block, re.M):
+        missing.append("mode")
+    if not re.search(r"^workspace_default:\s*\S+", block, re.M):
+        missing.append("workspace_default")
+    if not re.search(r"^summary:\s*\S+", block, re.M):
+        missing.append("summary")
+    return missing
+
+def collect_pack_roots():
+    roots = []
+    if repo_root:
+        repo_cfg = os.path.join(repo_root, ".orchestration")
+        if os.path.isdir(repo_cfg):
+            roots.append(repo_cfg)
+    if os.path.isdir(cfg_dir):
+        roots.append(cfg_dir)
+    cfg_packs = get_path(cfg, "workflow_packs", [])
+    if isinstance(cfg_packs, list):
+        for p in cfg_packs:
+            exp = expand(p)
+            if exp and os.path.isdir(exp):
+                roots.append(exp)
+    if skill_dir and os.path.isdir(skill_dir):
+        roots.append(skill_dir)
+    return roots
+
+def resolve_pack_asset(kind, name):
+    if not name:
+        return ""
+    cands = [f"{name}-template.md", f"{name}.md", name] if kind == "templates" else [f"{name}.md", name]
+    for root in collect_pack_roots():
+        sub_dir = os.path.join(root, kind)
+        if not os.path.isdir(sub_dir):
+            continue
+        for cand in cands:
+            full = os.path.join(sub_dir, cand)
+            if os.path.isfile(full):
+                return full
+    return ""
+
 def collect_workflows():
     by_mode = {}
     order = []
@@ -688,6 +926,10 @@ def collect_workflows():
     user_drop_in = os.path.join(cfg_dir, "workflows")
     if os.path.isdir(user_drop_in):
         cand_dirs.append((user_drop_in, "user-workflows"))
+    if repo_root:
+        repo_drop_in = os.path.join(repo_root, ".orchestration", "workflows")
+        if os.path.isdir(repo_drop_in):
+            cand_dirs.append((repo_drop_in, "repo-workflows"))
 
     seen_dirs = set()
     for pdir, label in cand_dirs:
@@ -724,7 +966,7 @@ elif mode == "get":
         sys.stdout.write(str(val))
 elif mode == "role-chain":
     role_name = args[0]
-    role_obj = get_path(cfg, f"roles.{role_name}", None) or get_path(cfg, f"custom_roles.{role_name}", None)
+    role_obj = resolve_role_obj(role_name)
     profiles = get_path(cfg, "profiles", {})
     names = []
     if isinstance(role_obj, dict):
@@ -740,6 +982,22 @@ elif mode == "role-chain":
         prof = profiles.get(pname) if isinstance(profiles, dict) else None
         if isinstance(prof, dict) and prof.get("agent"):
             sys.stdout.write(f"{pname}|{prof['agent']}|{prof.get('args', '')}\n")
+elif mode == "resolve-pack-asset":
+    resolved = resolve_pack_asset(args[0], args[1])
+    if resolved:
+        sys.stdout.write(resolved)
+        sys.exit(0)
+    sys.exit(1)
+elif mode == "list-cap-dirs":
+    extra_keys = [k for k in (cfg.get("capabilities", {}) if isinstance(cfg, dict) and isinstance(cfg.get("capabilities"), dict) else {}) if k not in KNOWN_CAP_KEYS]
+    seen_dirs = set()
+    for k in KNOWN_CAP_KEYS + extra_keys:
+        res = resolve_capability(k)
+        if res["path"]:
+            d = os.path.dirname(res["path"])
+            if d not in seen_dirs:
+                seen_dirs.add(d)
+                sys.stdout.write(d + "\n")
 elif mode == "capability":
     res = resolve_capability(args[0])
     if res["path"]:
@@ -783,6 +1041,7 @@ elif mode == "dump-flat":
         "HARNESS_ADAPTER": str(get_path(cfg, "harness.adapter", "antigravity" if harness_name == "antigravity" else "generic")),
         "RUNTIME_BACKEND": str(get_path(cfg, "runtime.backend", "orca")),
         "RUNTIME_CLI_CMD": str(get_path(cfg, "runtime.cli_command", "auto")),
+        "RUNTIME_ADAPTER": str(get_path(cfg, "runtime.adapter", "")),
         "PIPELINE_ROOT_SPEC": str(get_path(cfg, "pipeline.root", ".pipeline")),
         "DEFAULT_SDD_MODE": str(get_path(cfg, "workflow.default_sdd_mode", "FULL_SDD")),
         "MAX_FIX_ROUNDS": str(get_path(cfg, "workflow.max_fix_rounds", 2)),
@@ -800,7 +1059,7 @@ elif mode == "dump-flat":
         "SDD_CODER": "sdd_coder", "TESTER_RED": "tester_red", "TESTER": "tester", "REVIEWER": "reviewer"
     }
     for prefix, rkey in role_map.items():
-        r = get_path(cfg, f"roles.{rkey}", {})
+        r = resolve_role_obj(rkey)
         prof = profiles.get(r.get("profile", ""), {}) if isinstance(r, dict) and isinstance(profiles, dict) else {}
         out[f"{prefix}_AGENT"] = str(prof.get("agent", "")) if isinstance(prof, dict) else ""
         out[f"{prefix}_MODEL_ARGS"] = str(prof.get("args", "")) if isinstance(prof, dict) else ""
@@ -830,6 +1089,29 @@ elif mode == "doctor-data":
         for pname, p in profiles.items():
             if isinstance(p, dict):
                 sys.stdout.write(f"PROFILE\t{pname}\t{p.get('agent', '')}\t\t\n")
+    def check_role_entries(obj, is_custom):
+        if not isinstance(obj, dict):
+            return
+        for rname, r in obj.items():
+            if not isinstance(r, dict):
+                continue
+            issues = []
+            prof_name = r.get("profile", "")
+            if not prof_name or not (isinstance(profiles, dict) and prof_name in profiles):
+                issues.append(f"unknown profile '{prof_name}'")
+            for fb in r.get("fallback", []) or []:
+                if not (isinstance(profiles, dict) and fb in profiles):
+                    issues.append(f"unknown fallback profile '{fb}'")
+            if is_custom:
+                pexp = expand(r.get("prompt", ""))
+                if not pexp or not os.path.isfile(pexp):
+                    issues.append(f"missing prompt file '{r.get('prompt', '')}'")
+            if issues:
+                sys.stdout.write(f"ROLE_CHECK\t{rname}\twarn\t{'; '.join(issues)}\t\n")
+            else:
+                sys.stdout.write(f"ROLE_CHECK\t{rname}\tok\tprofile '{prof_name}'\t\n")
+    check_role_entries(get_path(cfg, "roles", {}), False)
+    check_role_entries(get_path(cfg, "custom_roles", {}), True)
     caps = get_path(cfg, "capabilities", {})
     if isinstance(caps, dict):
         for cname in caps.keys():
@@ -841,6 +1123,9 @@ elif mode == "doctor-data":
     for wf in workflows:
         if wf["source"] != "builtin":
             sys.stdout.write(f"WORKFLOW\t{wf['mode']}\t{wf['source']}\t{wf['path']}\t\n")
+            missing = check_workflow_frontmatter(wf["path"])
+            if missing:
+                sys.stdout.write(f"WORKFLOW_WARN\t{wf['mode']}\t{wf['source']}\t{wf['path']}\t{','.join(missing)}\n")
 PY_EOF
   else
     echo "[HALT] Neither node nor python3 is installed to parse ${CONFIG_FILE}." >&2
@@ -947,7 +1232,7 @@ ensure_git_excludes() {
 
   # Only exclude local agent folders / lockfiles if not already tracked by the repo.
   local optional_pat probe
-  for optional_pat in ".agents/" ".agent/" "skills-lock.json"; do
+  for optional_pat in ".agents/" ".agent/" ".claude/" ".codex/" "skills-lock.json"; do
     probe="${optional_pat%/}"
     if ! git ls-files --error-unmatch "$probe" >/dev/null 2>&1; then
       patterns+=("$optional_pat")
@@ -1052,8 +1337,6 @@ bootstrap_worktree() {
     local is_isolated_js=0
     if [[ -f "${wt_pkg_dir}/bun.lock" || -f "${wt_pkg_dir}/bun.lockb" || -f "${wt_pkg_dir}/pnpm-lock.yaml" ]]; then
       is_isolated_js=1
-    elif [[ -f "${wt_pkg_dir}/package.json" ]] && grep -qE '"(react-native|expo)"' "${wt_pkg_dir}/package.json" 2>/dev/null; then
-      is_isolated_js=1
     fi
 
     if [[ ! -e "$target" && ! -L "$target" ]]; then
@@ -1099,7 +1382,7 @@ bootstrap_worktree() {
     fi
   done < <(find "$main_root" -maxdepth 4 \
     \( -name ".git" -o -name "node_modules" -o -name ".venv" -o -name "venv" -o -name ".pipeline" -o -name ".worktrees" -o -name ".next" -o -name "dist" -o -name "build" -o -name "target" \) -prune \
-    -o -type d \( -name ".agents" -o -name ".agent" \) -print -prune 2>/dev/null)
+    -o -type d \( -name ".agents" -o -name ".agent" -o -name ".claude" -o -name ".codex" \) -print -prune 2>/dev/null)
 }
 
 resolve_slug() {
@@ -1166,24 +1449,6 @@ detect_base_branch() {
     fi
   done
   printf "main"
-}
-
-detect_pr_provider() {
-  local repo_root="$1"
-  local configured
-  configured="$(run_json_helper get git.pr_provider "auto" 2>/dev/null || echo "auto")"
-  if [[ -n "$configured" && "$configured" != "auto" ]]; then
-    printf "%s" "$configured"
-    return 0
-  fi
-  local remote_url
-  remote_url="$(git -C "$repo_root" remote get-url origin 2>/dev/null || true)"
-  case "$remote_url" in
-    *github.com*) printf "github" ;;
-    *gitlab*) printf "gitlab" ;;
-    *bitbucket*) printf "bitbucket" ;;
-    *) printf "none" ;;
-  esac
 }
 
 run_one() {
@@ -1653,6 +1918,95 @@ extract_handoff_status() {
   printf "%s" "$first_line"
 }
 
+# Collect unique skill directories from explicit --skill args, REQUIRED_SKILLS, and active capabilities.
+collect_hook_dirs_for_handoff() {
+  local pdir="$1"
+  shift || true
+  local -a dirs=()
+
+  add_hook_dir() {
+    local d="$1"
+    [[ -n "$d" && -d "$d" ]] || return 0
+    local prev
+    for prev in "${dirs[@]:-}"; do
+      [[ "$prev" == "$d" ]] && return 0
+    done
+    dirs+=("$d")
+  }
+
+  resolve_skill_to_dir() {
+    local item="$1"
+    item="${item#"${item%%[![:space:]]*}"}"
+    item="${item%"${item##*[![:space:]]}"}"
+    item="${item#\`}"
+    item="${item%\`}"
+    [[ -n "$item" ]] || return 0
+    local lower_item
+    lower_item="$(printf "%s" "$item" | tr '[:upper:]' '[:lower:]')"
+    [[ "$lower_item" == "none" ]] && return 0
+    local exp
+    exp="$(expand_tilde "$item")"
+    if [[ -f "$exp" ]]; then
+      add_hook_dir "$(dirname "$exp")"
+    elif [[ -d "$exp" && -f "${exp}/SKILL.md" ]]; then
+      add_hook_dir "$exp"
+    else
+      local cap_p
+      cap_p="$(run_json_helper capability "$item" 2>/dev/null || true)"
+      if [[ -n "$cap_p" && -f "$cap_p" ]]; then
+        add_hook_dir "$(dirname "$cap_p")"
+      fi
+    fi
+  }
+
+  if (( $# > 0 )); then
+    local raw_sk sk
+    for raw_sk in "$@"; do
+      [[ -n "$raw_sk" ]] || continue
+      IFS=',' read -r -a split_sks <<< "$raw_sk"
+      for sk in "${split_sks[@]:-}"; do
+        resolve_skill_to_dir "$sk"
+      done
+    done
+  else
+    local meta_file req_raw sk
+    for meta_file in "${pdir}/spec.md" "${pdir}/brief.md"; do
+      if [[ -s "$meta_file" ]]; then
+        req_raw="$(extract_meta_field "$meta_file" "REQUIRED_SKILLS" 2>/dev/null || true)"
+        if [[ -n "$req_raw" ]]; then
+          IFS=',' read -r -a split_sks <<< "$req_raw"
+          for sk in "${split_sks[@]:-}"; do
+            resolve_skill_to_dir "$sk"
+          done
+        fi
+      fi
+    done
+    local cap_dir
+    while IFS= read -r cap_dir; do
+      [[ -n "$cap_dir" ]] || continue
+      add_hook_dir "$cap_dir"
+    done < <(run_json_helper list-cap-dirs 2>/dev/null || true)
+  fi
+
+  if (( ${#dirs[@]} > 0 )); then
+    printf "%s\n" "${dirs[@]}"
+  fi
+}
+
+run_attached_skill_hooks() {
+  local stage="$1"
+  local pdir="$2"
+  local main_root="$3"
+  shift 3 || true
+  local sdir
+  while IFS= read -r sdir; do
+    [[ -n "$sdir" ]] || continue
+    if [[ -x "${sdir}/scripts/pipeline-hook.sh" ]]; then
+      "${sdir}/scripts/pipeline-hook.sh" verify-handoff "$stage" "$pdir" "$main_root"
+    fi
+  done < <(collect_hook_dirs_for_handoff "$pdir" "$@")
+}
+
 cmd="${1:-help}"
 shift || true
 
@@ -1664,14 +2018,21 @@ case "$cmd" in
     printf 'ROLES_DIR=%q\n' "${SKILL_DIR}/roles"
     printf 'TEMPLATES_DIR=%q\n' "${SKILL_DIR}/templates"
     printf 'ADAPTERS_DIR=%q\n' "${SKILL_DIR}/adapters"
+    printf 'RUNTIMES_DIR=%q\n' "${SKILL_DIR}/runtimes"
     printf 'HELPER=%q\n' "${SCRIPT_DIR}/pipeline-helper.sh"
 
+    runtime_backend="orca"
     runtime_cli_cfg="auto"
+    runtime_adapter_cfg=""
     adapter_name="generic"
     while IFS=$'\t' read -r k v; do
       [[ -n "$k" ]] || continue
-      if [[ "$k" == "RUNTIME_CLI_CMD" ]]; then
+      if [[ "$k" == "RUNTIME_BACKEND" ]]; then
+        runtime_backend="$v"
+      elif [[ "$k" == "RUNTIME_CLI_CMD" ]]; then
         runtime_cli_cfg="$v"
+      elif [[ "$k" == "RUNTIME_ADAPTER" ]]; then
+        runtime_adapter_cfg="$v"
       elif [[ "$k" == "HARNESS_ADAPTER" ]]; then
         adapter_name="$v"
       fi
@@ -1680,6 +2041,11 @@ case "$cmd" in
 
     orca_bin="$(resolve_orca_bin "$runtime_cli_cfg")"
     printf 'ORCA_BIN=%q\n' "$orca_bin"
+    if [[ "$runtime_backend" == "orca" ]]; then
+      printf 'RUNTIME_BIN=%q\n' "$orca_bin"
+    else
+      printf 'RUNTIME_BIN=%q\n' "$(expand_tilde "$runtime_cli_cfg")"
+    fi
 
     adapter_file="$(expand_tilde "$adapter_name")"
     if [[ ! -f "$adapter_file" ]]; then
@@ -1690,11 +2056,69 @@ case "$cmd" in
       fi
     fi
     printf 'HARNESS_ADAPTER_FILE=%q\n' "$adapter_file"
+
+    runtime_adapter_file=""
+    if [[ -n "$runtime_adapter_cfg" ]]; then
+      rt_exp="$(expand_tilde "$runtime_adapter_cfg")"
+      if [[ -f "$rt_exp" ]]; then
+        runtime_adapter_file="$rt_exp"
+      elif [[ -f "${SKILL_DIR}/runtimes/${runtime_adapter_cfg}.md" ]]; then
+        runtime_adapter_file="${SKILL_DIR}/runtimes/${runtime_adapter_cfg}.md"
+      fi
+    fi
+    if [[ -z "$runtime_adapter_file" ]]; then
+      if [[ -f "${SKILL_DIR}/runtimes/${runtime_backend}.md" ]]; then
+        runtime_adapter_file="${SKILL_DIR}/runtimes/${runtime_backend}.md"
+      else
+        runtime_adapter_file="${SKILL_DIR}/runtimes/orca.md"
+      fi
+    fi
+    printf 'RUNTIME_ADAPTER_FILE=%q\n' "$runtime_adapter_file"
     ;;
 
   role-chain)
     role_name="${1:?Usage: pipeline-helper.sh role-chain <role>}"
     run_json_helper role-chain "$role_name"
+    ;;
+
+  resolve-role)
+    role_name="${1:?Usage: pipeline-helper.sh resolve-role <role> [--tier <n>]}"
+    shift
+    tier=1
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --tier)
+          [[ $# -ge 2 ]] || { echo "[HALT] Missing value after --tier" >&2; exit 1; }
+          tier="$2"; shift 2 ;;
+        --tier=*)
+          tier="${1#--tier=}"; shift ;;
+        *)
+          echo "[HALT] Unknown option for resolve-role: $1" >&2
+          exit 1 ;;
+      esac
+    done
+
+    selected_line="$(run_json_helper role-chain "$role_name" | awk -v n="$tier" 'NR == n { print; exit }')"
+    if [[ -z "$selected_line" ]]; then
+      echo "[HALT] No configured agent profile (tier ${tier}) for role '${role_name}'. Run /setup or configure profiles/roles in ${CONFIG_FILE}." >&2
+      exit 1
+    fi
+
+    IFS='|' read -r role_prof role_agent role_args <<< "$selected_line"
+    role_prompt=""
+    custom_prompt="$(run_json_helper get "custom_roles.${role_name}.prompt" "" 2>/dev/null || true)"
+    custom_prompt="$(expand_tilde "$custom_prompt")"
+    if [[ -n "$custom_prompt" && -f "$custom_prompt" ]]; then
+      role_prompt="$custom_prompt"
+    else
+      role_prompt="$(run_json_helper resolve-pack-asset roles "$role_name" 2>/dev/null || true)"
+    fi
+
+    printf 'ROLE_NAME=%q\n' "$role_name"
+    printf 'ROLE_PROFILE=%q\n' "$role_prof"
+    printf 'AGENT=%q\n' "$role_agent"
+    printf 'MODEL_ARGS=%q\n' "${role_args:-}"
+    printf 'ROLE_PROMPT=%q\n' "${role_prompt:-}"
     ;;
 
   capability)
@@ -1733,12 +2157,25 @@ case "$cmd" in
       echo "[OK] Config JSON parsed cleanly."
     fi
 
+    runtime_backend="$(run_json_helper get runtime.backend orca 2>/dev/null || echo orca)"
     runtime_cli_cfg="$(run_json_helper get runtime.cli_command auto 2>/dev/null || echo auto)"
-    orca_bin="$(resolve_orca_bin "$runtime_cli_cfg")"
-    if command -v "$orca_bin" >/dev/null 2>&1; then
-      echo "[OK] Runtime CLI found: ${orca_bin} ($(command -v "$orca_bin"))"
+    if [[ "$runtime_backend" == "orca" ]]; then
+      orca_bin="$(resolve_orca_bin "$runtime_cli_cfg")"
+      if command -v "$orca_bin" >/dev/null 2>&1; then
+        echo "[OK] Runtime CLI found: ${orca_bin} ($(command -v "$orca_bin"))"
+      else
+        echo "[WARN] Runtime CLI not found on PATH: ${orca_bin}"
+      fi
     else
-      echo "[WARN] Runtime CLI not found on PATH: ${orca_bin}"
+      echo "[OK] Runtime backend: ${runtime_backend}"
+      if [[ -n "$runtime_cli_cfg" && "$runtime_cli_cfg" != "auto" && "$runtime_cli_cfg" != "none" ]]; then
+        rt_cmd="$(expand_tilde "$runtime_cli_cfg")"
+        if command -v "$rt_cmd" >/dev/null 2>&1; then
+          echo "[OK] Runtime CLI found: ${rt_cmd} ($(command -v "$rt_cmd"))"
+        else
+          echo "[WARN] Runtime CLI not found on PATH: ${rt_cmd}"
+        fi
+      fi
     fi
 
     if [[ -f "$CONFIG_FILE" ]]; then
@@ -1749,6 +2186,12 @@ case "$cmd" in
             echo "[OK] Profile '${name}' agent '${detail}' found ($(command -v "$detail"))"
           else
             echo "[WARN] Profile '${name}' agent '${detail}' not found on PATH"
+          fi
+        elif [[ "$kind" == "ROLE_CHECK" ]]; then
+          if [[ "$detail" == "ok" ]]; then
+            echo "[OK] Role '${name}' -> ${resolved_val}"
+          else
+            echo "[WARN] Role '${name}': ${resolved_val}"
           fi
         elif [[ "$kind" == "CAP" ]]; then
           if [[ "$detail" == "configured" && -f "$resolved_val" ]]; then
@@ -1762,6 +2205,8 @@ case "$cmd" in
           fi
         elif [[ "$kind" == "WORKFLOW" ]]; then
           echo "[OK] Custom workflow '${name}' (${detail}) -> ${resolved_val}"
+        elif [[ "$kind" == "WORKFLOW_WARN" ]]; then
+          echo "[WARN] Custom workflow '${name}' (${detail}) missing YAML frontmatter (${orig_val}): ${resolved_val}"
         fi
       done < <(run_json_helper doctor-data)
     fi
@@ -1782,7 +2227,7 @@ case "$cmd" in
     main_root="$(resolve_main_root)"
     pbase="$(resolve_pipeline_base "$main_root")"
     pipeline_dir="${pbase}/${slug}"
-    mkdir -p "${pipeline_dir}/screenshots" "${pipeline_dir}/outputs" "${pipeline_dir}/tasks" "${pipeline_dir}/logs"
+    mkdir -p "${pipeline_dir}/outputs" "${pipeline_dir}/tasks" "${pipeline_dir}/logs"
     ensure_git_excludes
 
     if (( json_out == 1 )); then
@@ -1853,13 +2298,12 @@ case "$cmd" in
     echo "=== 0. REPO DEFAULTS ==="
     if (( is_git == 1 )); then
       echo "- BASE_BRANCH: $(detect_base_branch "$main_root")"
-      echo "- PR_PROVIDER: $(detect_pr_provider "$main_root")"
     else
       echo "- VCS: Non-Git workspace"
     fi
 
-    echo "=== 1. PROJECT RULES & ADR INDEX ==="
-    list_project_files | grep -E "(^|/)(AGENTS\.md|CLAUDE\.md|CODEX\.md|GEMINI\.md|CONTRIBUTING\.md|\.cursorrules|\.github/copilot-instructions\.md|README\.md|(docs/)?(adr|architecture/decisions)/.*\.md)$" | head -n 25 || echo "(none)"
+    echo "=== 1. PROJECT RULES ==="
+    list_project_files | grep -E "(^|/)(AGENTS\.md|CLAUDE\.md|CODEX\.md|GEMINI\.md|CONTRIBUTING\.md|\.cursorrules|\.github/copilot-instructions\.md|README\.md)$" | head -n 25 || echo "(none)"
 
     echo "=== 2. DETECTED STACK & CAPABILITY SKILLS ==="
     manifests="$(find_manifests "$main_root" 3)"
@@ -1867,16 +2311,7 @@ case "$cmd" in
       while IFS= read -r mpath; do
         [[ -n "$mpath" ]] || continue
         rel_m="${mpath#"${main_root}"/}"
-        if [[ "$rel_m" == *package.json ]] && grep -qE '"(react-native|expo)"' "$mpath" 2>/dev/null; then
-          mob_skill="$(run_json_helper capability ui_mobile 2>/dev/null || true)"
-          if [[ -n "$mob_skill" ]]; then
-            echo "- ${rel_m}: React Native / Expo -> Attach capability ui_mobile: ${mob_skill}"
-          else
-            echo "- ${rel_m}: React Native / Expo"
-          fi
-        else
-          echo "- ${rel_m}"
-        fi
+        echo "- ${rel_m}"
       done <<< "$manifests"
     else
       echo "- Platform: Generic / Non-App Workspace"
@@ -1892,12 +2327,19 @@ case "$cmd" in
       done <<< "$verify_skills"
     fi
 
-    for cap in ui_web adr ship code_review; do
+    for cap in ui_web ui_mobile e2e_web adr ship code_review; do
       cpath="$(run_json_helper capability "$cap" 2>/dev/null || true)"
       if [[ -n "$cpath" ]]; then
         echo "- Available framework capability [${cap}]: ${cpath}"
       fi
     done
+
+    while IFS= read -r cap_dir; do
+      [[ -n "$cap_dir" ]] || continue
+      if [[ -x "${cap_dir}/scripts/pipeline-hook.sh" ]]; then
+        "${cap_dir}/scripts/pipeline-hook.sh" inventory "$main_root" || true
+      fi
+    done < <(run_json_helper list-cap-dirs 2>/dev/null || true)
 
     echo "=== 3. EXISTING REUSABLE UI COMPONENTS ==="
     list_project_files | grep -iE "(^|/)(components|ui|shared|views|widgets|screens|pages)/.*\.(tsx|jsx|vue|svelte|astro|cshtml|razor|dart|swift)$" | grep -vE "\.(test|spec|stories)\." | head -n 45 || echo "(none)"
@@ -1914,6 +2356,30 @@ case "$cmd" in
     pbase="$(resolve_pipeline_base "$main_root")"
     pdir="${pbase}/${slug}"
 
+    explicit_skills=()
+    pos_args=()
+    if [[ "$stage" != "anti-tamper" ]]; then
+      while [[ $# -gt 0 ]]; do
+        case "$1" in
+          --skill)
+            [[ $# -ge 2 ]] || { echo "[HALT] Missing value after --skill" >&2; exit 1; }
+            explicit_skills+=("$2"); shift 2 ;;
+          --skill=*)
+            explicit_skills+=("${1#--skill=}"); shift ;;
+          --) shift; while [[ $# -gt 0 ]]; do pos_args+=("$1"); shift; done ;;
+          *) pos_args+=("$1"); shift ;;
+        esac
+      done
+    fi
+
+    invoke_stage_hooks() {
+      if (( ${#explicit_skills[@]} > 0 )); then
+        run_attached_skill_hooks "$stage" "$pdir" "$main_root" "${explicit_skills[@]}"
+      else
+        run_attached_skill_hooks "$stage" "$pdir" "$main_root"
+      fi
+    }
+
     case "$stage" in
       spec)
         [[ -s "${pdir}/spec.md" ]] || { echo "[HALT] Missing or empty ${pdir}/spec.md" >&2; exit 1; }
@@ -1921,21 +2387,13 @@ case "$cmd" in
           echo "[HALT] Unresolved OPEN QUESTIONS (- [ ]) found in ${pdir}/spec.md" >&2
           exit 2
         fi
-        adr_req="$(extract_meta_field "${pdir}/spec.md" "ADR_REQUIRED" | tr '[:upper:]' '[:lower:]')"
-        if [[ "$adr_req" == "true" && ! -s "${pdir}/adr-draft.md" ]]; then
-          echo "[HALT] ADR_REQUIRED is true but ${pdir}/adr-draft.md is missing" >&2
-          exit 1
-        fi
-        ui_imp="$(extract_meta_field "${pdir}/spec.md" "UI_IMPACT" | tr '[:upper:]' '[:lower:]')"
         req_skills="$(extract_meta_field "${pdir}/spec.md" "REQUIRED_SKILLS")"
-        if [[ "$ui_imp" == "true" && ( -z "$req_skills" || "$req_skills" == "NONE" ) ]]; then
-          echo "[WARN] UI_IMPACT is true but REQUIRED_SKILLS is NONE; attach an installed UI verification capability skill if available." >&2
-        fi
         verify_skills="$(find_verify_skills "$main_root" || true)"
         if [[ -n "$verify_skills" && "$req_skills" != *"verify-"* ]]; then
           vlist="$(printf "%s" "$verify_skills" | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
           echo "[WARN] Project verification skill(s) detected (${vlist}) but not listed in spec.md REQUIRED_SKILLS." >&2
         fi
+        invoke_stage_hooks
         echo "[OK] spec.md verified for Gate 1"
         ;;
       brief)
@@ -1944,6 +2402,7 @@ case "$cmd" in
           echo "[HALT] Unresolved OPEN QUESTIONS (- [ ]) found in ${pdir}/brief.md" >&2
           exit 2
         fi
+        invoke_stage_hooks
         echo "[OK] brief.md verified"
         ;;
       red)
@@ -1953,6 +2412,7 @@ case "$cmd" in
           echo "[HALT] Invalid status in red-test-baseline.md: '$head_line'" >&2
           exit 1
         }
+        invoke_stage_hooks
         echo "[OK] $head_line"
         ;;
       coder)
@@ -1962,6 +2422,7 @@ case "$cmd" in
           echo "[HALT] Invalid status in changes.md: '$head_line'" >&2
           exit 1
         }
+        invoke_stage_hooks
         echo "[OK] $head_line"
         ;;
       tester-p2)
@@ -1971,17 +2432,7 @@ case "$cmd" in
           echo "[HALT] Invalid status in test-results.md: '$head_line'" >&2
           exit 1
         }
-        ui_imp="$(extract_meta_field "${pdir}/spec.md" "UI_IMPACT" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
-        shots_req="$(extract_meta_field "${pdir}/spec.md" "SCREENSHOTS_REQUIRED" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
-        repo_shots="$(run_json_helper repo-override "$main_root" screenshots_required 2>/dev/null || true)"
-        [[ -n "$repo_shots" ]] && shots_req="$repo_shots"
-        if [[ "$ui_imp" == "true" && "$shots_req" != "false" ]]; then
-          png_count="$(find "${pdir}/screenshots" -maxdepth 1 -name '*.png' 2>/dev/null | wc -l | tr -d '[:space:]')"
-          if (( png_count == 0 )); then
-            echo "[HALT] UI_IMPACT is true (and SCREENSHOTS_REQUIRED != false) but no .png screenshots found in ${pdir}/screenshots/" >&2
-            exit 1
-          fi
-        fi
+        invoke_stage_hooks
         echo "[OK] $head_line"
         ;;
       reviewer)
@@ -1991,10 +2442,15 @@ case "$cmd" in
           echo "[HALT] Invalid verdict in review.md: '$head_line'" >&2
           exit 1
         }
+        invoke_stage_hooks
         echo "[OK] $head_line"
         ;;
       output)
-        rel_out="${1:?Usage: verify-handoff <slug> output <relative-or-abs-file>}"
+        (( ${#pos_args[@]} > 0 )) || {
+          echo "[HALT] Usage: verify-handoff <slug> output <relative-or-abs-file> [--skill <cap|path>]" >&2
+          exit 1
+        }
+        rel_out="${pos_args[0]}"
         out_file="$rel_out"
         [[ "$out_file" != /* ]] && out_file="${pdir}/${rel_out}"
         [[ -s "$out_file" ]] || { echo "[HALT] Missing or empty output file: ${out_file}" >&2; exit 1; }
@@ -2010,12 +2466,29 @@ case "$cmd" in
         fi
         strict_ev="$(run_json_helper get workflow.strict_evidence true 2>/dev/null || echo true)"
         if [[ "$strict_ev" == "true" && "$head_line" =~ ^(STATUS:[[:space:]]*DONE|VERDICT:[[:space:]]*APPROVED) ]]; then
-          # Language-agnostic evidence check: require citations (file:line or URL), code/command output, or evidence/count keywords.
-          if ! grep -qiE '(Evidence|Spot-Checks|Verification|Citations|Inspected|Counts|https?://|:[0-9]+|```|exit [0-9])' "$out_file"; then
+          if grep -qE '(<integer >= 1>|<path/to/file:L10-L25>|<Concise summary|<command> ->|<Exact files/lines|<Verified observation>|<artifact/command/file:line>)' "$out_file"; then
+            echo "[HALT] Anti-Empty-Pass rejected ${out_file}: contains unedited template placeholder" >&2
+            exit 1
+          fi
+          evidence_body="$(awk '
+            BEGIN { in_fm = 0 }
+            NR == 1 && $0 == "---" { in_fm = 1; next }
+            in_fm == 1 && $0 == "---" { in_fm = 0; next }
+            in_fm == 1 { next }
+            /^[[:space:]]*#/ { next }
+            {
+              line = $0
+              gsub(/<!--[^>]*-->/, "", line)
+              sub(/^[[:space:]]*[-*][[:space:]]*\*\*[^*]+:\*\*[[:space:]]*/, "", line)
+              if (line ~ /[^[:space:]]/) print line
+            }
+          ' "$out_file")"
+          if ! grep -qiE '(https?://|[A-Za-z0-9_./-]+:[0-9]+|L[0-9]+|```|exit [0-9]|[0-9]+[[:space:]]+(file|files|item|items|line|lines|check|checks|test|tests|passed|failed|matched))' <<< "$evidence_body"; then
             echo "[HALT] Anti-Empty-Pass rejected ${out_file}: missing verifiable evidence, citations, or check counts" >&2
             exit 1
           fi
         fi
+        invoke_stage_hooks
         echo "[OK] $head_line (${non_empty_lines} lines)"
         ;;
       anti-tamper)
@@ -2058,12 +2531,14 @@ case "$cmd" in
         fi
 
         allowed_commits=()
-        for allow_ref in "${explicit_allow_commits[@]}"; do
-          allow_sha="$(git rev-parse --verify "${allow_ref}^{commit}" 2>/dev/null)" || {
-            echo "[HALT] Cannot resolve --allow-commit SHA: ${allow_ref}" >&2; exit 1
-          }
-          allowed_commits+=("$allow_sha")
-        done
+        if (( ${#explicit_allow_commits[@]} > 0 )); then
+          for allow_ref in "${explicit_allow_commits[@]}"; do
+            allow_sha="$(git rev-parse --verify "${allow_ref}^{commit}" 2>/dev/null)" || {
+              echo "[HALT] Cannot resolve --allow-commit SHA: ${allow_ref}" >&2; exit 1
+            }
+            allowed_commits+=("$allow_sha")
+          done
+        fi
 
         if (( explicit_scope == 0 )) && [[ -s "${pdir}/test-results.md" ]]; then
           test_commit="$(extract_meta_field "${pdir}/test-results.md" "TEST_COMMIT" | tr -d '[:space:]')"
@@ -2190,11 +2665,7 @@ case "$cmd" in
     role_file=""
     if [[ -n "$role_spec" ]]; then
       expanded_role="$(expand_tilde "$role_spec")"
-      if [[ -f "${SKILL_DIR}/roles/${role_spec}.md" ]]; then
-        role_file="${SKILL_DIR}/roles/${role_spec}.md"
-      elif [[ -f "${SKILL_DIR}/roles/${role_spec}" ]]; then
-        role_file="${SKILL_DIR}/roles/${role_spec}"
-      elif [[ -f "$expanded_role" ]]; then
+      if [[ -f "$expanded_role" ]]; then
         role_file="$expanded_role"
       else
         custom_prompt="$(run_json_helper get "custom_roles.${role_spec}.prompt" "" 2>/dev/null || true)"
@@ -2202,24 +2673,24 @@ case "$cmd" in
         if [[ -n "$custom_prompt" && -f "$custom_prompt" ]]; then
           role_file="$custom_prompt"
         else
-          echo "[HALT] Role file not found for --role '${role_spec}'" >&2
-          exit 1
+          role_file="$(run_json_helper resolve-pack-asset roles "$role_spec" 2>/dev/null || true)"
         fi
+      fi
+      if [[ -z "$role_file" || ! -f "$role_file" ]]; then
+        echo "[HALT] Role file not found for --role '${role_spec}'" >&2
+        exit 1
       fi
     fi
 
     template_file=""
     if [[ -n "$template_spec" ]]; then
       expanded_tpl="$(expand_tilde "$template_spec")"
-      if [[ -f "${SKILL_DIR}/templates/${template_spec}-template.md" ]]; then
-        template_file="${SKILL_DIR}/templates/${template_spec}-template.md"
-      elif [[ -f "${SKILL_DIR}/templates/${template_spec}.md" ]]; then
-        template_file="${SKILL_DIR}/templates/${template_spec}.md"
-      elif [[ -f "${SKILL_DIR}/templates/${template_spec}" ]]; then
-        template_file="${SKILL_DIR}/templates/${template_spec}"
-      elif [[ -f "$expanded_tpl" ]]; then
+      if [[ -f "$expanded_tpl" ]]; then
         template_file="$expanded_tpl"
       else
+        template_file="$(run_json_helper resolve-pack-asset templates "$template_spec" 2>/dev/null || true)"
+      fi
+      if [[ -z "$template_file" || ! -f "$template_file" ]]; then
         echo "[HALT] Report template not found for --template '${template_spec}'" >&2
         exit 1
       fi
@@ -2239,7 +2710,7 @@ case "$cmd" in
     if (( ${#inputs[@]} > 0 )); then
       for raw_in in "${inputs[@]}"; do
         IFS=',' read -r -a split_ins <<< "$raw_in"
-        for item in "${split_ins[@]}"; do
+        for item in "${split_ins[@]:-}"; do
           item="${item#"${item%%[![:space:]]*}"}"
           item="${item%"${item##*[![:space:]]}"}"
           [[ -n "$item" ]] || continue
@@ -2260,7 +2731,7 @@ case "$cmd" in
     if (( ${#skills_raw[@]} > 0 )); then
       for raw_sk in "${skills_raw[@]}"; do
         IFS=',' read -r -a split_sks <<< "$raw_sk"
-        for item in "${split_sks[@]}"; do
+        for item in "${split_sks[@]:-}"; do
           item="${item#"${item%%[![:space:]]*}"}"
           item="${item%"${item##*[![:space:]]}"}"
           [[ -n "$item" ]] || continue
@@ -2271,12 +2742,20 @@ case "$cmd" in
           sk_key=""
           if [[ -f "$item_exp" ]]; then
             sk_key="$item_exp"
-            sk_entry="\`${item_exp}\` (read in full before substantive work)"
+            hook_note=""
+            if [[ -x "$(dirname "$item_exp")/scripts/pipeline-hook.sh" ]]; then
+              hook_note="; helper: \`$(dirname "$item_exp")/scripts/pipeline-hook.sh\`"
+            fi
+            sk_entry="\`${item_exp}\` (read in full before substantive work${hook_note})"
           else
             cap_path="$(run_json_helper capability "$item" 2>/dev/null || true)"
             if [[ -n "$cap_path" && -f "$cap_path" ]]; then
               sk_key="$cap_path"
-              sk_entry="\`${cap_path}\` (resolved from \`${item}\`; read in full before substantive work)"
+              hook_note=""
+              if [[ -x "$(dirname "$cap_path")/scripts/pipeline-hook.sh" ]]; then
+                hook_note="; helper: \`$(dirname "$cap_path")/scripts/pipeline-hook.sh\`"
+              fi
+              sk_entry="\`${cap_path}\` (resolved from \`${item}\`; read in full before substantive work${hook_note})"
             else
               sk_key="missing:${item}"
               sk_entry="\`${item}\` [OPTIONAL - NOT INSTALLED] (degrade gracefully using the stage and role contract below)"
@@ -2325,7 +2804,8 @@ case "$cmd" in
       echo "Run once at session start to bootstrap the worktree and load configuration:"
       echo '```bash'
       echo "HELPER=\"${SCRIPT_DIR}/pipeline-helper.sh\""
-      echo 'eval "$("$HELPER" resolve "'"${slug}"'")"'
+      echo "PIPELINE_SLUG=\"${slug}\""
+      echo 'eval "$("$HELPER" resolve "${PIPELINE_SLUG}")"'
       echo 'eval "$("$HELPER" config-env)"'
       echo '```'
 
@@ -2447,6 +2927,7 @@ Usage: pipeline-helper.sh <command> [args]
 Commands:
   config-env                                               Emit shell-safe env vars from ~/.config/orchestration/config.json
   role-chain <role>                                        Print ordered primary + fallback profiles (profile|agent|args)
+  resolve-role <role> [--tier <n>]                         Export ROLE_PROFILE, AGENT, MODEL_ARGS, and ROLE_PROMPT for a role tier
   capability <name>                                        Resolve installed capability skill path (e.g. adr, ui_web, ship)
   discover [--json]                                        Discover skills across skill dirs & plugin caches, capabilities, and workflow packs
   list-workflows [--json]                                  List built-in and custom workflow pack playbooks

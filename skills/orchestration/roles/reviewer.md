@@ -7,9 +7,9 @@ Perform an adversarial audit against `spec.md` before human merge, writing ONLY 
 
 ## 1. Pipeline Path, Audit Mode & Diff Inspection
 
-1. Extract `PIPELINE_DIR` from `[Pipeline: <path>]` and `HELPER` from `[Helper: <path>]` in your task title (or via `ORCHESTRATION_HELPER`), then resolve paths and config:
+1. Extract `PIPELINE_DIR` from `[Pipeline: <path>]` and `HELPER` from `[Helper: <path>]` in your task title (or via `ORCHESTRATION_HELPER`), then resolve paths and config (pass `"<slug>"` explicitly when running in a shared workspace):
    ```bash
-   eval "$("$HELPER" resolve)"
+   eval "$("$HELPER" resolve "${PIPELINE_SLUG:-}")"
    eval "$("$HELPER" config-env)"
    ```
 2. **Read Upstream Handoffs, Rules & Attached Skills:**

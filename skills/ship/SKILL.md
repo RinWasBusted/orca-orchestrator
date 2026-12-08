@@ -19,8 +19,7 @@ Use this skill when a verified branch is ready to be pushed, turned into a Pull 
    - Prefer the explicitly requested base branch or `spec.md`'s `BASE_BRANCH`.
    - Otherwise auto-detect via `git symbolic-ref --quiet --short refs/remotes/origin/HEAD` (stripping `origin/`), falling back to `main` / `master`.
 3. Detect the Git hosting provider (`PR_PROVIDER`):
-   - Respect `git.pr_provider` in `~/.config/orchestration/config.json` if explicitly set (not `auto`).
-   - Otherwise inspect `git remote get-url origin`:
+   - Run this skill's `scripts/pipeline-hook.sh detect-provider` (which respects `git.pr_provider` in `~/.config/orchestration/config.json` and inspects `git remote get-url origin`):
      - `*github.com*` -> `github`
      - `*gitlab*` -> `gitlab`
      - `*bitbucket*` -> `bitbucket`

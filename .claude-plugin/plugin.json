@@ -1,7 +1,7 @@
 {
   "name": "orca-orchestrator",
   "version": "4.0.0",
-  "description": "Modular, config-driven multi-agent SDLC & DAG orchestrator built for the Orca runtime: ~/.config/orchestration/config.json, harness adapters, Blind Red TDD with git anti-tamper, polyglot worktree checks, and standalone setup, adr, ui-verify, ship, pr-review, and rn-testing skills.",
+  "description": "Modular, config-driven multi-agent and multi-harness workflow & coordination framework (currently backed by Orca): ~/.config/orchestration/config.json, harness and runtime adapters, Blind Red TDD with git anti-tamper, polyglot worktree checks, and standalone setup, adr, ui-verify, ship, pr-review, and rn-testing skills.",
   "author": {
     "name": "Pham Hoang Thai",
     "url": "https://github.com/RinWasBusted"

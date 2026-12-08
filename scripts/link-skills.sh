@@ -12,6 +12,7 @@ DESTS=(
   "${HOME}/.claude/skills"
   "${HOME}/.codex/skills"
   "${HOME}/.gemini/config/skills"
+  "${HOME}/.cursor/skills"
 )
 
 names=()

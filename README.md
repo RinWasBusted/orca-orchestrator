@@ -1,56 +1,65 @@
 # orca-orchestrator
 
-A modular, config-driven multi-agent software-engineering framework built on top of **Orca's multi-CLI runtime**.
+A modular, config-driven framework that makes **multi-agent, multi-harness collaboration** easy by simplifying how **workflows** and **agent coordination** are created, shared, and verified.
 
-Most agent orchestrators force a bad trade-off: either lock your workflow inside a single vendor harness (Claude Code-only subagents or Antigravity `/swarm`), or use Orca's built-in `orchestration` skill as a bare CLI wrapper with no SDLC discipline, no spec grounding, and no verification gates.
-**`orca-orchestrator` v4.0 separates pure multi-agent coordination (`orchestration`) from user machine configuration (`~/.config/orchestration/config.json` + standalone `/setup`) and orthogonal domain skills (`/adr`, `/ui-verify`, `/ship`, `/pr-review`, `/rn-testing`).**
+Most agent setups force a bad trade-off: either lock your team inside a single vendor harness (Claude Code-only subagents or Antigravity `/swarm`), or wire brittle prompts around raw worker CLI primitives with no reusable workflow structure, no spec grounding, and no verification gates.
+**`orca-orchestrator` v4.0 makes workflow and coordination authoring composable across harnesses**, separating coordination mechanics (`orchestration`), user machine config (`~/.config/orchestration/config.json` + standalone `/setup`), harness adapters (`adapters/`), and orthogonal domain skills (`/adr`, `/ui-verify`, `/ship`, `/pr-review`, `/rn-testing`).
+Today it uses **Orca's multi-CLI runtime** as the default coordinator backend, while evolving toward a **flexible, pluggable coordinator tool** as a later goal - see [VISION.md](./VISION.md).
 
-![Orca Multi-Agent Orchestrator coordinating Antigravity, Claude, and Codex workers across isolated Git worktrees through a Planner -> Red Tester -> Coder -> Tester -> Reviewer pipeline with human verification gates](docs/assets/orca-orchestrator-hero.png)
+![Multi-Agent Orchestrator coordinating Antigravity, Claude, and Codex workers across isolated Git worktrees through a Planner -> Red Tester -> Coder -> Tester -> Reviewer pipeline with human verification gates](docs/assets/orca-orchestrator-hero.png)
 
-*Coordinating heterogeneous AI CLI workers (`Antigravity`, `Claude`, `Codex`, `OpenCode`, `Gemini`) across isolated Git worktrees through a deterministic `PLANNER (Human Gate 1) -> RED TESTER -> CODER -> TESTER -> REVIEWER (Human Verify)` harness on top of Orca.*
+*Coordinating heterogeneous AI CLI workers (`Antigravity`, `Claude`, `Codex`, `OpenCode`, `Gemini`) from any host harness across isolated Git worktrees through a deterministic `PLANNER (Human Gate 1) -> RED TESTER -> CODER -> TESTER -> REVIEWER (Human Verify)` workflow (currently backed by Orca).*
 
 ---
 
-## Why Replace Orca's Default `orchestration` Skill (and Avoid Single-Harness Lock-In)?
+## Why `orca-orchestrator`?
 
-Orca solves the hardest runtime problems: launching heterogeneous coding CLIs in isolated worktrees with reactive `worker_done` wakeups.
-However, **Orca's built-in `orchestration` skill only teaches low-level CLI verbs** (`worker-start`, `send`, `task-create`, `gate-create`, `worker-release`) and leaves every software engineering failure mode unsolved:
+### 1. Easy Multi-Agent, Multi-Harness Workflow & Coordination Creation
+Building multi-agent teams from scratch usually means rewriting prompt monoliths, manual skill injection, and ad-hoc handoff checks for every new process.
+With `orca-orchestrator`, creating a new workflow or coordination pattern takes four reusable pieces ([Creating Custom Workflows](./docs/creating-workflows.md)):
+1. **Declarative Playbook Metadata:** Drop a Markdown workflow into `~/.config/orchestration/workflows/`, repo-local `.orchestration/workflows/`, or a shareable `workflow_packs` folder and discover it automatically via `list-workflows`.
+2. **Logical Roles & Quota Fallbacks:** Reuse built-in roles (`executor`, `critic`, `coder`, `tester`, `reviewer`) or define `custom_roles` (or pack-bundled `roles/`) resolved cleanly via `resolve-role` and `role-chain`.
+3. **Per-Stage Skill Wiring:** Attach portable capability slots (`code_review`, `ui_web`, `ui_mobile`, `e2e_web`, `adr`, `ship`) or concrete skill names per stage via `render-spec --skill`, with skill-specific hooks isolated inside each skill's `scripts/pipeline-hook.sh`.
+4. **Canonical Templates & Gates:** Inline verified report templates (`templates/*.md` or pack-bundled templates) and enforce deterministic handoffs with `verify-handoff` and `anti-tamper`.
 
-### Weaknesses of Orca's Default `orchestration` Skill
-1. **No SDLC Workflow or Role Separation:** It provides raw `worker-start --spec` primitives without a structured engineering lifecycle, role boundaries, or human approval gates (`Gate 1` spec review / `Gate 2` merge sign-off).
+### 2. Why Not Single-Harness Orchestrators or Raw Orca Primitives Alone?
+Orchestrators built solely around **Claude Code subagents** or **Antigravity `/swarm`** lock your workflow inside one app and one vendor's model pool.
+Meanwhile, Orca solves hard runtime execution (launching heterogeneous CLIs in isolated worktrees with completion wakeups), **but Orca's built-in `orchestration` skill only teaches low-level CLI verbs** (`worker-start`, `send`, `task-create`, `gate-create`, `worker-release`) and leaves every coordination and engineering failure mode unsolved:
+1. **No Composable Workflow Authoring or Gate Discipline:** Raw `worker-start --spec` primitives provide no structured lifecycle, role boundaries, or human approval gates (`Gate 1` spec review / `Gate 2` merge sign-off).
 2. **Blind Specs & Double-Reading Token Burn:** Without an Explore-grounded planning contract or adaptive pipeline modes, Coordinators either send vague specs or force Planner and Coder to read the same large files twice.
 3. **Self-Grading Tests & Silent Tampering:** Nothing stops a worker from modifying failing tests to report green, or returning `exit 0` on zero matched test files (**empty-pass failure**).
-4. **Unbootstrapped Child Worktrees:** Orca's `worker-start --worktree new-child` creates a clean Git checkout that lacks untracked `.env*`, `node_modules`, and project-local verification skills; naively symlinking `node_modules` breaks bundlers like Next.js, Turbopack, and Metro.
-5. **No Asymmetric Model Routing or Quota Fallback:** The default skill gives no multi-vendor role routing strategy and no safe recovery when one CLI provider hits rate limits (`429`) mid-pipeline.
+4. **Unbootstrapped Child Worktrees:** Raw `worker-start --worktree new-child` creates a clean Git checkout missing untracked `.env*`, `node_modules`, and project-local verification skills; naively symlinking `node_modules` breaks bundlers like Next.js, Turbopack, and Metro.
+5. **No Asymmetric Model Routing or Quota Fallback:** Default primitives give no multi-vendor role routing strategy and no safe recovery when one CLI provider hits rate limits (`429`) mid-pipeline.
 
-### Why Leverage Orca Instead of Single-Harness Orchestrators?
-Orchestrators built solely around **Claude Code subagents** or **Antigravity `/swarm`** work only inside one app and one vendor's model pool.
-By building on **Orca** with `orca-orchestrator`, **any** Coordinator harness (Antigravity, Claude Code, Codex CLI, Cursor, or OpenCode) can dispatch the best CLI per role across real Git worktrees without vendor lock-in.
+By layering composable workflows and coordination contracts on top of **Orca today** (and keeping the coordinator boundary clean for **pluggable coordinator backends later** per [VISION.md](./VISION.md)), **any** host harness (`Antigravity`, `Claude Code`, `Codex CLI`, `Cursor`, or `OpenCode`) can coordinate the best CLI per role without single-harness lock-in.
 
 | Capability | Single-Harness Orchestrators (Claude-only / Antigravity `/swarm`) | Orca Default `orchestration` Skill | `orca-orchestrator` v4.0 |
 | :--- | :--- | :--- | :--- |
+| **Workflow & Coordination Authoring** | Host-bound or ad-hoc prompts | Manual raw CLI wiring | Drop-in workflows, `workflow_packs`, `custom_roles`, `render-spec` compiler, canonical templates |
 | **Multi-Vendor Worker Routing** | Locked to host vendor | Supported manually | Config-driven `profiles` + `role-chain` quota fallback in `~/.config/orchestration/config.json` |
-| **Coordinator Portability** | Host-specific only | Works with Orca CLI | Harness adapters ([antigravity.md](./skills/orchestration/adapters/antigravity.md), [generic.md](./skills/orchestration/adapters/generic.md)) + configurable `wakeup_mode` |
+| **Coordinator Harness Portability** | Host-specific only | Works with Orca CLI | Harness adapters ([antigravity.md](./skills/orchestration/adapters/antigravity.md), [generic.md](./skills/orchestration/adapters/generic.md)) + configurable `wakeup_mode` |
 | **Modular Skill Composition** | Monolithic or host-bound | None | Pure `orchestration` core + standalone `/setup`, `/adr`, `/ui-verify`, `/ship`, `/pr-review`, `/rn-testing` |
 | **SDLC Topologies & Adaptive Cost Modes** | Varies / ad-hoc | None | `FULL_SDD`, `FAST_DELIVERY`, `BUILD_AND_VERIFY`, `REFACTOR` + 3 general DAG modes |
 | **Test Integrity (`Blind Red TDD` + `anti-tamper`)** | Prompt-only | None | Git-ancestry `anti-tamper` + YAML frontmatter / Line-1 `verify-handoff` gates |
 | **Polyglot Scoped Checks & Worktree Hydration** | Host-dependent | Manual `--setup` hooks | 11 language ecosystems, CoW/APFS copies (no symlinks), safe `.git/info/exclude`, isolated per-run logs |
+| **Coordinator Runtime Flexibility** | Locked to host runtime | Locked to Orca CLI | Uses Orca today (`runtime.backend: orca`); pluggable coordinator backends planned ([VISION.md](./VISION.md)) |
 
 ---
 
 ## Core Benefits
 
+- **Easy Workflow & Agent Coordination Creation:** Scaffold custom team pipelines in minutes using [workflow-template.md](./skills/orchestration/templates/workflow-template.md), `~/.config/orchestration/workflows/`, shareable `workflow_packs`, `custom_roles`, and `render-spec`.
 - **Zero Personal Hardcoding:** Model IDs, agent CLIs, fallback chains, gate strictness, fix-round caps, and installed sibling skills live in `~/.config/orchestration/config.json` (generated by the standalone `/setup` skill outside the skill directory so updates never wipe user settings).
 - **Right-Sized Token Cost (~25-55% Savings on Scoped Work):** The **Complexity Gate** blocks multi-agent overhead on 1-2 file tasks, while `FAST_DELIVERY`, `BUILD_AND_VERIFY`, and `REFACTOR` modes skip redundant reads and blind Red steps when unnecessary.
 - **Deterministic Guardrails in Code, Not Just Prompts:** Git ancestry `anti-tamper`, YAML frontmatter / Line-1 status checks, language-agnostic `Anti-Empty-Pass` gates, and OS-aware CoW/APFS worktree dependency hydration run automatically in [pipeline-helper.sh](./skills/orchestration/scripts/pipeline-helper.sh).
-- **Zero Per-Repo Setup Required:** `inventory` auto-detects `BASE_BRANCH` (`origin/HEAD`), `PR_PROVIDER` (`github`/`gitlab`/`bitbucket`), project rules (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`), 11 tech stacks, and project-local `verify-*` skills at runtime.
+- **Zero Per-Repo Setup Required:** `inventory` auto-detects `BASE_BRANCH` (`origin/HEAD`), project rules (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`), 11 tech stacks, project-local `verify-*` skills, and runs attached skill hooks (`adr`, `rn-testing`, `ship`) dynamically at runtime.
 - **Modular Skill Suite:** Install the full suite or compose only the skills you want - missing optional capabilities degrade gracefully instead of failing.
 
 ---
 
 ## Main Workflow
 
-`orca-orchestrator` separates **decision-making**, **test authoring**, **implementation**, **verification**, and **code review** across Orca worker dispatches backed by `.pipeline/<slug>/` artifacts and child Git worktrees:
+`orca-orchestrator` separates **decision-making**, **test authoring**, **implementation**, **verification**, and **code review** across coordinated worker dispatches (currently launched via Orca) backed by `.pipeline/<slug>/` artifacts and child Git worktrees:
 
 ```mermaid
 flowchart LR
@@ -154,7 +163,7 @@ Verify your config, Git, Orca binary, configured worker CLIs, and capability ski
 | **`pr-review`** *(Optional Companion)* | Standalone Pull Request & Diff Auditor | 5-axis rubric (Correctness, Security, Test Rigor, Architecture, Performance) + Anti-Nitpick rule | [skills/pr-review/SKILL.md](./skills/pr-review/SKILL.md) |
 | **`rn-testing`** *(Optional Companion)* | React Native & Expo QA Protocol | Hardware vs. web triage, Playwright on Mobile (`390x844`) & Tablet (`768x1024`), Maestro fallback | [skills/rn-testing/SKILL.md](./skills/rn-testing/SKILL.md) |
 
-Read [docs/architecture.md](./docs/architecture.md), [docs/harness-adapters.md](./docs/harness-adapters.md), and [docs/creating-workflows.md](./docs/creating-workflows.md) for deep technical details, custom workflow authoring, and schema documentation ([config.schema.json](./skills/orchestration/schemas/config.schema.json)).
+Read [VISION.md](./VISION.md), [docs/architecture.md](./docs/architecture.md), [docs/harness-adapters.md](./docs/harness-adapters.md), and [docs/creating-workflows.md](./docs/creating-workflows.md) for the project roadmap, deep technical details, custom workflow authoring, and schema documentation ([config.schema.json](./skills/orchestration/schemas/config.schema.json)).
 
 ---
 

@@ -36,7 +36,7 @@ for bin in orca-ide orca antigravity codex claude gemini opencode aider gh glab 
   echo "BIN:${bin}=${p:-MISSING}"
 done
 for root in \
-  "$HOME/.gemini/config/skills" "$HOME/.agents/skills" "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.cursor/skills" \
+  "$HOME/.gemini/config/skills" "$HOME/.agents/skills" "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.cursor/skills" "$HOME/.config/opencode/skills" \
   "$HOME/.gemini/config/plugins" "$HOME/.claude/plugins/cache" "$HOME/.codex/plugins" "$HOME/.agents/plugins" "$HOME/.cursor/plugins"; do
   if [[ -d "$root" ]]; then
     find "$root" -maxdepth 6 -name "SKILL.md" 2>/dev/null | sed "s|^|SKILL:|"

@@ -7,9 +7,9 @@ Translate the approved specification into clean, minimal, type-safe production c
 
 ## 1. Pipeline Path, Rules & Attached Skills Setup
 
-1. Extract `PIPELINE_DIR` from `[Pipeline: <path>]` and `HELPER` from `[Helper: <path>]` in your task title (or via `ORCHESTRATION_HELPER`), then bootstrap the worktree and load config defaults:
+1. Extract `PIPELINE_DIR` from `[Pipeline: <path>]` and `HELPER` from `[Helper: <path>]` in your task title (or via `ORCHESTRATION_HELPER`), then bootstrap the worktree and load config defaults (pass `"<slug>"` explicitly when running in a shared workspace):
    ```bash
-   eval "$("$HELPER" resolve)"
+   eval "$("$HELPER" resolve "${PIPELINE_SLUG:-}")"
    eval "$("$HELPER" config-env)"
    ```
 2. **Verify Upstream Handoff:**

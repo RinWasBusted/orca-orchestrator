@@ -42,17 +42,22 @@
     },
     "runtime": {
       "type": "object",
-      "description": "Multi-agent execution runtime CLI.",
+      "description": "Multi-agent coordinator execution runtime.",
       "required": ["backend", "cli_command"],
       "properties": {
         "backend": {
           "type": "string",
-          "default": "orca"
+          "default": "orca",
+          "description": "Coordinator runtime backend ('orca' is the current default; pluggable backends are planned)."
         },
         "cli_command": {
           "type": "string",
           "default": "auto",
-          "description": "Executable name/path (e.g. 'auto', 'orca-ide', 'orca', or full path)."
+          "description": "Executable name/path (e.g. 'auto', 'orca-ide', 'orca', 'none', or full path)."
+        },
+        "adapter": {
+          "type": "string",
+          "description": "Optional runtime adapter stem under orchestration/runtimes/ (e.g. 'orca') or an absolute path to a custom runtime adapter .md file."
         }
       }
     },
@@ -175,7 +180,8 @@
         "~/.agents/skills",
         "~/.claude/skills",
         "~/.codex/skills",
-        "~/.cursor/skills"
+        "~/.cursor/skills",
+        "~/.config/opencode/skills"
       ]
     },
     "workflow_packs": {
@@ -212,11 +218,11 @@
       "description": "Optional per-repo overrides keyed by absolute repo path (no files needed inside repos).",
       "additionalProperties": {
         "type": "object",
+        "additionalProperties": true,
         "properties": {
           "base_branch": { "type": "string" },
           "check_cmd": { "type": "string" },
-          "worktree_setup_cmd": { "type": "string" },
-          "screenshots_required": { "type": "boolean" }
+          "worktree_setup_cmd": { "type": "string" }
         }
       }
     }

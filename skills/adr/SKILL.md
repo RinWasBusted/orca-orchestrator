@@ -39,7 +39,8 @@ Create a new ADR **ONLY** when the change alters one or more of the following:
 ### Drafting (`Status: Proposed`)
 - Base the draft on `templates/adr-template.md` relative to this `SKILL.md` directory.
 - Document considered options, explicit rejection reasons (so future sessions do not re-propose rejected options), trade-offs, and concrete **Architectural Invariants**.
-- When invoked inside an orchestrated pipeline (`PIPELINE_DIR` set), save the draft to `${PIPELINE_DIR}/adr-draft.md` for Gate 1 review; when standalone, present the proposal for approval before committing.
+- When invoked inside an orchestrated pipeline (`PIPELINE_DIR` set), save the draft to `${PIPELINE_DIR}/adr-draft.md` for Gate 1 review (verified automatically by this skill's `scripts/pipeline-hook.sh`); when standalone, present the proposal for approval before committing.
+- During orchestration `inventory`, `scripts/pipeline-hook.sh` surfaces existing ADR files automatically without coupling ADR discovery into `orchestration` core.
 
 ### Materializing (`Status: Accepted`)
 1. Write the approved ADR to the target path (`<adr-dir>/<filename>.md`) with `Status` updated from `Proposed` to `Accepted`.

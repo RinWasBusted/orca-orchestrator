@@ -8,7 +8,7 @@ const failures = [];
 function walk(dir, filterFn) {
   const results = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === ".git" || entry.name === "node_modules") continue;
+    if (entry.name === ".git" || entry.name === "node_modules" || entry.name === ".pipeline" || entry.name === ".worktrees") continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       results.push(...walk(full, filterFn));
@@ -71,10 +71,9 @@ function validateMarkdownLinksAndRules(mdFile) {
     }
     if (inFence) continue;
 
-    // Disallow hardcoded personal skill paths outside harness-compatibility documentation
+    // Disallow hardcoded personal skill paths inside skill prose
     if (
       rel.startsWith("skills/") &&
-      rel !== "skills/orchestration/references/harness-compatibility.md" &&
       /~\/\.gemini\/config\/skills\//.test(line)
     ) {
       failures.push(`${rel}:${idx + 1}: hardcoded '~/.gemini/config/skills/' path inside skill prose`);
@@ -249,6 +248,20 @@ function validateCatalogAndWorkflows(skillFiles) {
       if (!sumMatch || !sumMatch[1].trim()) {
         failures.push(`${rel}: workflow frontmatter missing 'summary'`);
       }
+    }
+  }
+
+  const tplWf = join(repoRoot, "skills", "orchestration", "templates", "workflow-template.md");
+  if (existsSync(tplWf)) {
+    const relTpl = relative(repoRoot, tplWf);
+    const tplMatch = readFileSync(tplWf, "utf8").match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    if (!tplMatch) {
+      failures.push(`${relTpl}: missing YAML frontmatter (mode, workspace_default, summary)`);
+    } else {
+      const b = tplMatch[1];
+      if (!/^mode:\s*\S+/m.test(b)) failures.push(`${relTpl}: frontmatter missing 'mode'`);
+      if (!/^workspace_default:\s*\S+/m.test(b)) failures.push(`${relTpl}: frontmatter missing 'workspace_default'`);
+      if (!/^summary:\s*\S+/m.test(b)) failures.push(`${relTpl}: frontmatter missing 'summary'`);
     }
   }
 }

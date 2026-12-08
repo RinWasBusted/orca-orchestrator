@@ -5,14 +5,22 @@ description: >-
   Triages native hardware dependencies versus web viability.
   If features are web-viable, executes headless Playwright E2E strictly on Mobile and Tablet responsive viewports
   (Desktop viewports are explicitly excluded), with touch emulation, DOM geometry checks,
-  screenshot capture, and multimodal visual inspection following the Orca SDD Tester playbook.
+  screenshot capture, and multimodal visual inspection following the SDD Tester contract.
   Routes native hardware-dependent features to Maestro.
 ---
 
 # React Native & Expo Verification Protocol (`rn-testing`)
 
-This skill governs how an autonomous **QA / Tester Agent** verifies functionality and user experience for **React Native (Bare & Expo)** mobile projects inside an Orca SDD pipeline or standalone QA pass.
-It enforces a **Triage Gate**: testing web-viable flows rapidly in headless Playwright across mobile and tablet viewports, while routing hardware-dependent flows (Camera, Sensors, Bluetooth, Native ML/SQLite) to Maestro on physical or emulated devices.
+This skill governs how an autonomous **QA / Tester Agent** verifies functionality and user experience for **React Native (Bare & Expo)** mobile projects inside an orchestrated SDD pipeline or standalone QA pass.
+It bundles its own `scripts/pipeline-hook.sh` helper (`inventory` mobile detection and `tester-p2` screenshot verification) and enforces a **Triage Gate**: testing web-viable flows rapidly in headless Playwright across mobile and tablet viewports, while routing hardware-dependent flows (Camera, Sensors, Bluetooth, Native ML/SQLite) to Maestro on physical or emulated devices.
+
+## Boundary & Precedence Rule (Orchestrated vs. Standalone)
+
+1. **Inside an Orchestrated Pipeline (`PIPELINE_DIR` / compiled spec present):**
+   - **`roles/tester.md` and the canonical `test-results-template.md` schema (`status`, `red_commit`, `test_commit`, `red_to_green`) are authoritative.**
+   - Apply this skill's Triage Gate, Playwright Mobile/Tablet DOM guardrails, Maestro path, and 5-point visual rubric, and write screenshots into `${PIPELINE_DIR}/screenshots/` (verified by this skill's `scripts/pipeline-hook.sh`).
+2. **Standalone QA Pass:**
+   - Use Section 5 below as your standalone `test-results.md` output template.
 
 > [!IMPORTANT]
 > **Golden Viewport Scope Rule (Mobile & Tablet Only):**
@@ -26,12 +34,18 @@ It enforces a **Triage Gate**: testing web-viable flows rapidly in headless Play
 
 ## 1. Pipeline Path & Workspace Resolution
 
-Before running checks, resolve the shared `.pipeline/` directory in the **Main Repository Root**:
+Honor `${PIPELINE_DIR}` when already resolved by `pipeline-helper.sh resolve` (supporting external `pipeline.root` paths); only default to `.pipeline/<feature-slug>` in standalone sessions:
 
 ```bash
-MAIN_ROOT=$(git worktree list --porcelain | head -n 1 | sed 's/^worktree //')
-PIPELINE_DIR="${MAIN_ROOT}/.pipeline/<feature-slug>"
-mkdir -p "${PIPELINE_DIR}/screenshots"
+MAIN_ROOT="$(git worktree list --porcelain 2>/dev/null | head -n 1 | sed 's/^worktree //' || pwd)"
+if [[ -z "${PIPELINE_DIR:-}" ]]; then
+  if [[ -n "${ORCHESTRATION_HELPER:-}" && -x "${ORCHESTRATION_HELPER}" ]]; then
+    eval "$("${ORCHESTRATION_HELPER}" resolve "${PIPELINE_SLUG:-}")"
+  fi
+fi
+PIPELINE_DIR="${PIPELINE_DIR:-${MAIN_ROOT}/.pipeline/<feature-slug>}"
+LOG_DIR="${PIPELINE_DIR}/logs"
+mkdir -p "${PIPELINE_DIR}/screenshots" "${LOG_DIR}"
 ```
 
 Verify that `${PIPELINE_DIR}/spec.md` and `${PIPELINE_DIR}/changes.md` exist when running inside an SDD pipeline.
@@ -74,9 +88,12 @@ Always wrap the server inside a self-cleaning subshell with `trap`:
 ```bash
 (
   PORT=8082
+  LOG_DIR="${PIPELINE_DIR:+${PIPELINE_DIR}/logs}"
+  LOG_DIR="${LOG_DIR:-${TMPDIR:-/tmp}}"
+  mkdir -p "$LOG_DIR"
 
   # Start Expo Web in the background
-  npx expo start --web --port $PORT > /tmp/expo-web.log 2>&1 &
+  npx expo start --web --port $PORT > "${LOG_DIR}/expo-web.log" 2>&1 &
   SERVER_PID=$!
   trap "kill -9 $SERVER_PID 2>/dev/null || true" EXIT
 
@@ -92,13 +109,13 @@ Always wrap the server inside a self-cleaning subshell with `trap`:
 
   if [ $READY -eq 0 ]; then
     echo "ERROR: Expo Web failed to boot within 30s."
-    tail -n 40 /tmp/expo-web.log
+    tail -n 40 "${LOG_DIR}/expo-web.log"
     exit 1
   fi
 
   # Run Playwright suite for Mobile & Tablet viewports
-  npx playwright test --config e2e/playwright.config.ts > /tmp/playwright.log 2>&1 || true
-  tail -n 40 /tmp/playwright.log
+  npx playwright test --config e2e/playwright.config.ts > "${LOG_DIR}/playwright.log" 2>&1 || true
+  tail -n 40 "${LOG_DIR}/playwright.log"
 )
 ```
 
@@ -222,15 +239,18 @@ When the Triage Gate determines native device execution is required:
    ```
 3. **Execute Flow:**
    ```bash
-   maestro test "${PIPELINE_DIR}/flow.yaml" > /tmp/maestro.log 2>&1 || tail -n 30 /tmp/maestro.log
+   LOG_DIR="${PIPELINE_DIR:+${PIPELINE_DIR}/logs}"
+   LOG_DIR="${LOG_DIR:-${TMPDIR:-/tmp}}"
+   mkdir -p "$LOG_DIR"
+   maestro test "${PIPELINE_DIR}/flow.yaml" > "${LOG_DIR}/maestro.log" 2>&1 || tail -n 30 "${LOG_DIR}/maestro.log"
    ```
 4. **Inspect Screenshots:** Review `${PIPELINE_DIR}/screenshots/*.png` against the 5-Point Mobile & Tablet UI/UX Rubric.
 
 ---
 
-## 5. Output Deliverable (`${PIPELINE_DIR}/test-results.md`)
+## 5. Standalone Output Deliverable (`${PIPELINE_DIR}/test-results.md`)
 
-**Line 1 MUST be `STATUS: PASS` or `STATUS: FAIL`**:
+When running **standalone** (outside an orchestrated pipeline with `test-results-template.md`), use YAML frontmatter or Line-1 `STATUS: PASS | FAIL`:
 
 ```markdown
 STATUS: PASS | FAIL

@@ -1,6 +1,6 @@
-# Install Orca Orchestrator
+# Install `orca-orchestrator`
 
-This file is written so an AI coding agent (Antigravity, Claude Code, Codex CLI, Cursor, or OpenCode) or a human engineer can install and configure `orca-orchestrator` in under 3 minutes.
+This file is written so an AI coding agent (Antigravity, Claude Code, Codex CLI, Cursor, or OpenCode) or a human engineer can install and configure `orca-orchestrator` - a multi-agent, multi-harness workflow and coordination framework currently powered by the Orca runtime ([VISION.md](./VISION.md)) - in under 3 minutes.
 
 ---
 
@@ -17,7 +17,7 @@ git --version
 orca --version 2>/dev/null || orca-ide --version 2>/dev/null
 ```
 - `git` (2.15+ for worktrees) and `node` or `python3` (for JSON config parsing) are required.
-- Orca runtime CLI (`orca` or `orca-ide` on Linux) is required for launching supervised workers (`worker-start`).
+- Orca runtime CLI (`orca` or `orca-ide` on Linux) is currently required as the default coordinator backend for launching supervised workers (`worker-start`).
 
 ### 2. Install the Skills
 

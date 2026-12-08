@@ -6,7 +6,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HELPER="${REPO_ROOT}/skills/orchestration/scripts/pipeline-helper.sh"
 INSTALLER="${REPO_ROOT}/scripts/install.sh"
 
-TMP_ROOT="$(mktemp -d)"
+TMP_ROOT="$(cd "$(mktemp -d)" && pwd -P)"
 cleanup() {
   rm -rf "$TMP_ROOT"
 }
@@ -68,7 +68,7 @@ test_init_spaces_and_git_excludes() {
     assert_eq "${repo}/.pipeline/feat-auth" "$PIPELINE_DIR" "init safely quotes PIPELINE_DIR with spaces"
   )
 
-  [[ -d "${repo}/.pipeline/feat-auth/screenshots" ]] || { echo "FAIL: screenshots dir missing" >&2; exit 1; }
+  [[ ! -e "${repo}/.pipeline/feat-auth/screenshots" ]] || { echo "FAIL: core init must not create screenshots dir" >&2; exit 1; }
   [[ -d "${repo}/.pipeline/feat-auth/outputs" ]] || { echo "FAIL: outputs dir missing" >&2; exit 1; }
   [[ -d "${repo}/.pipeline/feat-auth/tasks" ]] || { echo "FAIL: tasks dir missing" >&2; exit 1; }
   [[ -d "${repo}/.pipeline/feat-auth/logs" ]] || { echo "FAIL: logs dir missing" >&2; exit 1; }
@@ -90,8 +90,10 @@ test_worktree_bootstrap_no_symlinks() {
   echo "SECRET_KEY=" > "${repo}/.env.example"
   mkdir -p "${repo}/node_modules/demo-pkg"
   echo "module.exports = 1;" > "${repo}/node_modules/demo-pkg/index.js"
-  mkdir -p "${repo}/.agents/skills/verify-app"
+  mkdir -p "${repo}/.agents/skills/verify-app" "${repo}/.claude/skills/verify-claude" "${repo}/.codex/skills/verify-codex"
   echo "---" > "${repo}/.agents/skills/verify-app/SKILL.md"
+  echo "---" > "${repo}/.claude/skills/verify-claude/SKILL.md"
+  echo "---" > "${repo}/.codex/skills/verify-codex/SKILL.md"
 
   (cd "$repo" && eval "$(ORCHESTRATION_CONFIG=/nonexistent "$HELPER" init feat-wt)")
   local wt="${TMP_ROOT}/repo-wt-child"
@@ -109,6 +111,8 @@ test_worktree_bootstrap_no_symlinks() {
   [[ ! -e "${wt}/.env.example" ]] || { echo "FAIL: untracked .env.example should not be copied" >&2; exit 1; }
   [[ -d "${wt}/node_modules/demo-pkg" && ! -L "${wt}/node_modules" ]] || { echo "FAIL: node_modules must be real dir, not symlink" >&2; exit 1; }
   [[ -f "${wt}/.agents/skills/verify-app/SKILL.md" && ! -L "${wt}/.agents" ]] || { echo "FAIL: .agents must be copied cleanly" >&2; exit 1; }
+  [[ -f "${wt}/.claude/skills/verify-claude/SKILL.md" && ! -L "${wt}/.claude" ]] || { echo "FAIL: .claude must be copied cleanly" >&2; exit 1; }
+  [[ -f "${wt}/.codex/skills/verify-codex/SKILL.md" && ! -L "${wt}/.codex" ]] || { echo "FAIL: .codex must be copied cleanly" >&2; exit 1; }
 
   local wt_status
   wt_status="$(git -C "$wt" status --short)"
@@ -134,12 +138,13 @@ test_inventory_and_polyglot_detection() {
 {"name":"mobile-app","dependencies":{"react-native":"0.76.0"}}
 EOF
   echo "<Project />" > "${repo}/Api.csproj"
-  mkdir -p "${repo}/src/components" "${repo}/src/services" "${repo}/.agents/skills/verify-mobile"
+  mkdir -p "${repo}/src/components" "${repo}/src/services" "${repo}/.agents/skills/verify-mobile" "${repo}/docs/adr"
   echo "export const Btn = () => null;" > "${repo}/src/components/Btn.tsx"
   echo "export const api = () => {};" > "${repo}/src/services/api.ts"
+  echo "# ADR 0001" > "${repo}/docs/adr/0001-init.md"
   printf -- "---\nname: verify-mobile\ndescription: demo\n---\n" > "${repo}/.agents/skills/verify-mobile/SKILL.md"
-  git -C "$repo" add package.json Api.csproj src/
-  git -C "$repo" commit -q -m "feat: add mobile app and dotnet files"
+  git -C "$repo" add package.json Api.csproj src/ docs/
+  git -C "$repo" commit -q -m "feat: add mobile app, adr, and dotnet files"
 
   local cfg="${TMP_ROOT}/inv-config.json"
   cat > "$cfg" <<EOF
@@ -151,7 +156,10 @@ EOF
   "roles": { "worker": { "profile": "default", "fallback": [] } },
   "capabilities": {
     "ui_mobile": "${REPO_ROOT}/skills/rn-testing/SKILL.md",
-    "adr": "${REPO_ROOT}/skills/adr/SKILL.md"
+    "ui_web": "${REPO_ROOT}/skills/ui-verify/SKILL.md",
+    "e2e_web": "${REPO_ROOT}/skills/ui-verify/SKILL.md",
+    "adr": "${REPO_ROOT}/skills/adr/SKILL.md",
+    "ship": "${REPO_ROOT}/skills/ship/SKILL.md"
   }
 }
 EOF
@@ -159,13 +167,28 @@ EOF
   local inv
   inv="$(cd "$repo" && ORCHESTRATION_CONFIG="$cfg" "$HELPER" inventory)"
   assert_contains "$inv" "BASE_BRANCH: main" "inventory detects base branch"
-  assert_contains "$inv" "PR_PROVIDER: github" "inventory detects GitHub PR provider"
+  assert_contains "$inv" "PR_PROVIDER: github" "inventory detects GitHub PR provider via ship hook"
   assert_contains "$inv" "AGENTS.md" "inventory detects AGENTS.md"
-  assert_contains "$inv" "rn-testing/SKILL.md" "inventory resolves ui_mobile capability for react-native"
+  assert_contains "$inv" "docs/adr/0001-init.md" "inventory detects ADRs via adr hook"
+  assert_contains "$inv" "rn-testing/SKILL.md" "inventory resolves ui_mobile capability via rn-testing hook"
+  assert_contains "$inv" "[e2e_web]" "inventory reports e2e_web capability"
   assert_contains "$inv" "Api.csproj" "inventory detects .NET manifest"
   assert_contains "$inv" "verify-mobile/SKILL.md" "inventory detects project verify skill"
   assert_contains "$inv" "src/components/Btn.tsx" "inventory lists reusable components"
   assert_contains "$inv" "src/services/api.ts" "inventory lists existing services"
+
+  # Isolated orchestration-only install (no sibling skills) succeeds cleanly with zero skill-specific lines
+  local iso_dir="${TMP_ROOT}/iso-orch-only/orchestration"
+  mkdir -p "${iso_dir}/scripts"
+  cp "$HELPER" "${iso_dir}/scripts/pipeline-helper.sh"
+  chmod +x "${iso_dir}/scripts/pipeline-helper.sh"
+  local iso_inv
+  iso_inv="$(cd "$repo" && ORCHESTRATION_CONFIG=/nonexistent "${iso_dir}/scripts/pipeline-helper.sh" inventory)"
+  assert_contains "$iso_inv" "BASE_BRANCH: main" "isolated inventory still detects base branch"
+  if grep -qE "(PR_PROVIDER:|React Native / Expo|Existing ADRs)" <<< "$iso_inv"; then
+    echo "FAIL: isolated orchestration-only inventory must not emit attached-skill-specific lines" >&2
+    exit 1
+  fi
 }
 
 test_verify_handoff_frontmatter_and_legacy() {
@@ -191,6 +214,35 @@ EOF
   rm -f "${pdir}/spec.md.bak"
   (cd "$repo" && ORCHESTRATION_CONFIG=/nonexistent "$HELPER" verify-handoff demo-task spec >/dev/null 2>&1)
 
+  # ADR_REQUIRED=true enforced by adr hook when adr skill is active
+  local handoff_cfg="${TMP_ROOT}/handoff-config.json"
+  cat > "$handoff_cfg" <<EOF
+{
+  "version": 1,
+  "harness": { "name": "generic", "wakeup_mode": "reactive", "adapter": "generic" },
+  "runtime": { "backend": "orca", "cli_command": "auto" },
+  "profiles": { "default": { "agent": "codex", "args": "" } },
+  "roles": { "worker": { "profile": "default", "fallback": [] } },
+  "capabilities": {
+    "adr": "${REPO_ROOT}/skills/adr/SKILL.md",
+    "ui_web": "${REPO_ROOT}/skills/ui-verify/SKILL.md",
+    "ui_mobile": null
+  }
+}
+EOF
+  cat > "${pdir}/spec.md" <<'EOF'
+# Spec
+- **UI_IMPACT:** `true`
+- **ADR_REQUIRED:** `true`
+NONE - Ready
+EOF
+  if (cd "$repo" && ORCHESTRATION_CONFIG="$handoff_cfg" "$HELPER" verify-handoff demo-task spec >/dev/null 2>&1); then
+    echo "FAIL: spec with ADR_REQUIRED=true must halt via adr hook when adr-draft.md is missing" >&2
+    exit 1
+  fi
+  echo "# ADR Draft" > "${pdir}/adr-draft.md"
+  (cd "$repo" && ORCHESTRATION_CONFIG="$handoff_cfg" "$HELPER" verify-handoff demo-task spec >/dev/null 2>&1)
+
   # YAML frontmatter coder handoff passes
   cat > "${pdir}/changes.md" <<'EOF'
 ---
@@ -200,9 +252,9 @@ commit: abc1234
 ## Changes
 - Updated `src/app.ts:12`
 EOF
-  (cd "$repo" && ORCHESTRATION_CONFIG=/nonexistent "$HELPER" verify-handoff demo-task coder >/dev/null)
+  (cd "$repo" && ORCHESTRATION_CONFIG="$handoff_cfg" "$HELPER" verify-handoff demo-task coder >/dev/null)
 
-  # UI_IMPACT=true requires at least one screenshot by default
+  # UI_IMPACT=true requires at least one screenshot when ui_web is active, and skips when UI capabilities are disabled
   cat > "${pdir}/test-results.md" <<'EOF'
 ---
 status: PASS
@@ -211,12 +263,38 @@ timestamp: 2026-12-08T00:00:00Z
 ## Summary
 All checks passed.
 EOF
-  if (cd "$repo" && ORCHESTRATION_CONFIG=/nonexistent "$HELPER" verify-handoff demo-task tester-p2 >/dev/null 2>&1); then
-    echo "FAIL: tester-p2 should fail when UI_IMPACT=true and screenshots missing" >&2
+  if (cd "$repo" && ORCHESTRATION_CONFIG="$handoff_cfg" "$HELPER" verify-handoff demo-task tester-p2 >/dev/null 2>&1); then
+    echo "FAIL: tester-p2 should fail via ui-verify hook when UI_IMPACT=true and screenshots missing" >&2
     exit 1
   fi
+  local noui_cfg="${TMP_ROOT}/handoff-noui-config.json"
+  cat > "$noui_cfg" <<EOF
+{
+  "version": 1,
+  "harness": { "name": "generic", "wakeup_mode": "reactive", "adapter": "generic" },
+  "runtime": { "backend": "orca", "cli_command": "auto" },
+  "profiles": { "default": { "agent": "codex", "args": "" } },
+  "roles": { "worker": { "profile": "default", "fallback": [] } },
+  "capabilities": { "ui_web": null, "ui_mobile": null }
+}
+EOF
+  (cd "$repo" && ORCHESTRATION_CONFIG="$noui_cfg" "$HELPER" verify-handoff demo-task tester-p2 >/dev/null)
+
+  mkdir -p "${pdir}/screenshots"
   printf 'png-placeholder' > "${pdir}/screenshots/01-desktop.png"
-  (cd "$repo" && ORCHESTRATION_CONFIG=/nonexistent "$HELPER" verify-handoff demo-task tester-p2 >/dev/null)
+  (cd "$repo" && ORCHESTRATION_CONFIG="$handoff_cfg" "$HELPER" verify-handoff demo-task tester-p2 >/dev/null)
+
+  # Anti-Empty-Pass rejects unedited canonical templates
+  sed 's/DONE | BLOCKED | FAILED/DONE/' "${REPO_ROOT}/skills/orchestration/templates/output-template.md" > "${pdir}/outputs/unedited-output.md"
+  if (cd "$repo" && ORCHESTRATION_CONFIG=/nonexistent "$HELPER" verify-handoff demo-task output "outputs/unedited-output.md" >/dev/null 2>&1); then
+    echo "FAIL: unedited output-template copy must be rejected by Anti-Empty-Pass" >&2
+    exit 1
+  fi
+  sed 's/APPROVED | NEEDS_REVISION | REJECTED/APPROVED/' "${REPO_ROOT}/skills/orchestration/templates/critic-review-template.md" > "${pdir}/outputs/unedited-critic.md"
+  if (cd "$repo" && ORCHESTRATION_CONFIG=/nonexistent "$HELPER" verify-handoff demo-task output "outputs/unedited-critic.md" >/dev/null 2>&1); then
+    echo "FAIL: unedited critic-review-template copy must be rejected by Anti-Empty-Pass" >&2
+    exit 1
+  fi
 
   # Anti-Empty-Pass rejects trivial / no-evidence output
   printf 'STATUS: DONE\nLine 2\n' > "${pdir}/outputs/bad.md"
@@ -340,7 +418,7 @@ EOF
 
   (
     local CONFIG_MISSING="" WAKEUP_MODE="" MAX_FIX_ROUNDS="" ALLOW_COORDINATOR_HOTFIX=""
-    local SDD_CODER_AGENT="" REVIEWER_AGENT="" REVIEWER_MODEL_ARGS="" CAP_ADR=""
+    local SDD_CODER_AGENT="" REVIEWER_AGENT="" REVIEWER_MODEL_ARGS="" CAP_ADR="" RUNTIME_ADAPTER_FILE=""
     eval "$(ORCHESTRATION_CONFIG="$cfg" "$HELPER" config-env)"
     assert_eq "0" "$CONFIG_MISSING" "config-env detects existing config"
     assert_eq "poll" "$WAKEUP_MODE" "config-env loads wakeup_mode"
@@ -350,20 +428,71 @@ EOF
     assert_eq "claude" "$REVIEWER_AGENT" "config-env loads reviewer primary agent"
     assert_eq "--effort high" "$REVIEWER_MODEL_ARGS" "config-env loads reviewer model args"
     assert_eq "${REPO_ROOT}/skills/adr/SKILL.md" "$CAP_ADR" "config-env resolves CAP_ADR"
+    assert_eq "${REPO_ROOT}/skills/orchestration/runtimes/orca.md" "$RUNTIME_ADAPTER_FILE" "config-env exports RUNTIME_ADAPTER_FILE"
   )
+
+  # Test resolve-role tier 1 & tier 2
+  (
+    local ROLE_PROFILE="" AGENT="" MODEL_ARGS=""
+    eval "$(ORCHESTRATION_CONFIG="$cfg" "$HELPER" resolve-role sdd_coder)"
+    assert_eq "p_codex" "$ROLE_PROFILE" "resolve-role loads tier 1 profile"
+    assert_eq "codex" "$AGENT" "resolve-role loads tier 1 agent"
+    eval "$(ORCHESTRATION_CONFIG="$cfg" "$HELPER" resolve-role sdd_coder --tier 2)"
+    assert_eq "p_claude" "$ROLE_PROFILE" "resolve-role loads tier 2 profile"
+    assert_eq "--effort high" "$MODEL_ARGS" "resolve-role loads tier 2 args"
+  )
+
+  # Minimal config with only 'worker' resolves derived roles (sdd_coder -> coder -> worker)
+  local min_cfg="${TMP_ROOT}/min-config.json"
+  local bad_wf_dir="${TMP_ROOT}/bad-wf-pack/workflows"
+  mkdir -p "$bad_wf_dir"
+  printf '# Missing Frontmatter\n' > "${bad_wf_dir}/no-fm.md"
+  cat > "$min_cfg" <<EOF
+{
+  "version": 1,
+  "harness": { "name": "generic", "wakeup_mode": "reactive", "adapter": "generic" },
+  "runtime": { "backend": "native", "cli_command": "none" },
+  "profiles": { "solo": { "agent": "claude", "args": "--model sonnet" } },
+  "roles": { "worker": { "profile": "solo", "fallback": [] } },
+  "custom_roles": {
+    "broken_role": { "prompt": "/nonexistent/role.md", "profile": "missing_prof" }
+  },
+  "workflow_packs": ["${TMP_ROOT}/bad-wf-pack"]
+}
+EOF
+  (
+    local SDD_CODER_AGENT="" AGENT=""
+    eval "$(ORCHESTRATION_CONFIG="$min_cfg" "$HELPER" config-env)"
+    assert_eq "claude" "$SDD_CODER_AGENT" "minimal config inherits worker profile for sdd_coder"
+    eval "$(ORCHESTRATION_CONFIG="$min_cfg" "$HELPER" resolve-role sdd_coder)"
+    assert_eq "claude" "$AGENT" "resolve-role inherits worker profile when specialized role omitted"
+  )
+  local min_doc
+  min_doc="$(ORCHESTRATION_CONFIG="$min_cfg" "$HELPER" doctor)"
+  assert_contains "$min_doc" "[OK] Runtime backend: native" "doctor supports non-orca runtime backend without orca-ide warning"
+  assert_contains "$min_doc" "Role 'broken_role'" "doctor warns on broken custom_role"
+  assert_contains "$min_doc" "missing YAML frontmatter" "doctor warns on custom workflow missing YAML frontmatter"
+  if grep -q "Runtime CLI not found on PATH: orca-ide" <<< "$min_doc"; then
+    echo "FAIL: non-orca runtime backend must not warn about missing orca-ide" >&2
+    exit 1
+  fi
 
   local chain
   chain="$(ORCHESTRATION_CONFIG="$cfg" "$HELPER" role-chain sdd_coder)"
   assert_contains "$chain" "p_codex|codex|" "role-chain includes primary tier"
   assert_contains "$chain" "p_claude|claude|--effort high" "role-chain includes fallback tier"
 
-  # Missing config degrades gracefully
+  # Missing config degrades gracefully on config-env and fails cleanly on resolve-role
   (
     local CONFIG_MISSING="" MAX_FIX_ROUNDS=""
     eval "$(ORCHESTRATION_CONFIG=/nonexistent "$HELPER" config-env)"
     assert_eq "1" "$CONFIG_MISSING" "missing config sets CONFIG_MISSING=1"
     assert_eq "2" "$MAX_FIX_ROUNDS" "missing config falls back to default max_fix_rounds"
   )
+  if ORCHESTRATION_CONFIG=/nonexistent "$HELPER" resolve-role sdd_coder >/dev/null 2>&1; then
+    echo "FAIL: resolve-role must fail cleanly when no agent profile is configured" >&2
+    exit 1
+  fi
 }
 
 test_run_checks_aliases_and_doctor() {
@@ -428,6 +557,15 @@ test_installer_modular_skills() {
   [[ -f "${pack_home}/.agents/skills/ship/SKILL.md" ]] || { echo "FAIL: --packs engineering missing ship" >&2; exit 1; }
   [[ -f "${pack_home}/.agents/skills/pr-review/SKILL.md" ]] || { echo "FAIL: --packs engineering missing pr-review" >&2; exit 1; }
   [[ ! -e "${pack_home}/.agents/skills/rn-testing" ]] || { echo "FAIL: --packs engineering should not install rn-testing" >&2; exit 1; }
+
+  # Verify opencode target (global + local)
+  HOME="$fake_home" "$INSTALLER" --target opencode --symlink >/dev/null
+  [[ -L "${fake_home}/.config/opencode/skills/orchestration" ]] || { echo "FAIL: global opencode orchestration symlink missing" >&2; exit 1; }
+  (
+    cd "$fake_proj"
+    HOME="$fake_home" "$INSTALLER" --local --target opencode --packs core >/dev/null
+  )
+  [[ -f "${fake_proj}/.opencode/skills/orchestration/SKILL.md" ]] || { echo "FAIL: local opencode orchestration install missing" >&2; exit 1; }
 
   # Verify invalid pack fails cleanly
   if HOME="$pack_home" "$INSTALLER" --target universal --packs invalid-pack >/dev/null 2>&1; then
@@ -503,6 +641,18 @@ EOF
 }
 
 test_pluggable_workflow_packs() {
+  local repo="${TMP_ROOT}/wf-repo"
+  init_sample_repo "$repo"
+  mkdir -p "${repo}/.orchestration/workflows"
+  cat > "${repo}/.orchestration/workflows/repo-local.md" <<'EOF'
+---
+mode: REPO_LOCAL_WF
+workspace_default: current
+summary: Repository-scoped verification workflow
+---
+# Repo Local Workflow
+EOF
+
   local fake_home="${TMP_ROOT}/wf-home"
   local cfg_dir="${fake_home}/.config/orchestration"
   local drop_in="${cfg_dir}/workflows"
@@ -543,16 +693,19 @@ EOF
   for rt in node python3; do
     command -v "$rt" >/dev/null 2>&1 || continue
     local wf_out
-    wf_out="$(HOME="$fake_home" ORCHESTRATION_CONFIG="$cfg" ORCA_JSON_RUNTIME="$rt" "$HELPER" list-workflows)"
+    wf_out="$(cd "$repo" && HOME="$fake_home" ORCHESTRATION_CONFIG="$cfg" ORCA_JSON_RUNTIME="$rt" "$HELPER" list-workflows)"
     assert_contains "$wf_out" "SDD_ENGINEERING" "${rt}: list-workflows includes builtin SDD_ENGINEERING"
     assert_contains "$wf_out" "INCIDENT_RESPONSE" "${rt}: list-workflows auto-discovers ~/.config/orchestration/workflows"
     assert_contains "$wf_out" "RELEASE_AUDIT" "${rt}: list-workflows discovers configured workflow_packs"
+    assert_contains "$wf_out" "REPO_LOCAL_WF" "${rt}: list-workflows discovers repo-local .orchestration/workflows"
 
     (
+      cd "$repo" || exit 1
       local EXTRA_WORKFLOWS="" WORKFLOW_PACKS=""
       eval "$(HOME="$fake_home" ORCHESTRATION_CONFIG="$cfg" ORCA_JSON_RUNTIME="$rt" "$HELPER" config-env)"
       assert_contains "$EXTRA_WORKFLOWS" "INCIDENT_RESPONSE=${drop_in}/incident-response.md" "${rt}: config-env exports drop-in workflow"
       assert_contains "$EXTRA_WORKFLOWS" "RELEASE_AUDIT=${pack_dir}/workflows/release-audit.md" "${rt}: config-env exports pack workflow"
+      assert_contains "$EXTRA_WORKFLOWS" "REPO_LOCAL_WF=${repo}/.orchestration/workflows/repo-local.md" "${rt}: config-env exports repo-local workflow"
       assert_contains "$WORKFLOW_PACKS" "$pack_dir" "${rt}: config-env exports WORKFLOW_PACKS"
     )
   done
@@ -634,7 +787,45 @@ EOF
     exit 1
   fi
 
-  # 4. Verify all 6 canonical report templates exist
+  # 4. Pack-local, user-config, and repo-local roles/templates resolve across node + python3
+  local pack_root="${TMP_ROOT}/asset-pack"
+  local user_cfg_dir="${TMP_ROOT}/asset-cfg"
+  mkdir -p "${pack_root}/roles" "${pack_root}/templates" "${user_cfg_dir}/roles" "${user_cfg_dir}/templates" "${repo}/.orchestration/roles" "${repo}/.orchestration/templates"
+  printf '# Pack Role: Judge\nScore both candidates.\n' > "${pack_root}/roles/judge.md"
+  printf -- '---\nstatus: DONE\n---\n## Judge Verdict\n' > "${pack_root}/templates/judge-report-template.md"
+  printf '# User Role: Ops\nHandle alerts.\n' > "${user_cfg_dir}/roles/ops-lead.md"
+  printf '# Repo Role: Domain\nRepo invariant.\n' > "${repo}/.orchestration/roles/domain-guard.md"
+
+  local asset_cfg="${user_cfg_dir}/config.json"
+  cat > "$asset_cfg" <<EOF
+{
+  "version": 1,
+  "harness": { "name": "generic", "wakeup_mode": "reactive", "adapter": "generic" },
+  "runtime": { "backend": "orca", "cli_command": "auto" },
+  "profiles": { "default": { "agent": "codex", "args": "" } },
+  "roles": { "worker": { "profile": "default", "fallback": [] } },
+  "workflow_packs": ["${pack_root}"]
+}
+EOF
+
+  local rt
+  for rt in node python3; do
+    command -v "$rt" >/dev/null 2>&1 || continue
+    local pack_spec
+    pack_spec="$(cd "$repo" && ORCHESTRATION_CONFIG="$asset_cfg" ORCA_JSON_RUNTIME="$rt" "$HELPER" render-spec feat-render "pack-${rt}" --role judge --template judge-report --output "outputs/judge-${rt}.md")"
+    assert_contains "$(cat "$pack_spec")" "Pack Role: Judge" "${rt}: render-spec resolves workflow_packs roles/"
+    assert_contains "$(cat "$pack_spec")" "Judge Verdict" "${rt}: render-spec resolves workflow_packs templates/"
+
+    local user_spec
+    user_spec="$(cd "$repo" && ORCHESTRATION_CONFIG="$asset_cfg" ORCA_JSON_RUNTIME="$rt" "$HELPER" render-spec feat-render "user-${rt}" --role ops-lead --template output)"
+    assert_contains "$(cat "$user_spec")" "User Role: Ops" "${rt}: render-spec resolves ~/.config/orchestration/roles/"
+
+    local repo_spec
+    repo_spec="$(cd "$repo" && ORCHESTRATION_CONFIG="$asset_cfg" ORCA_JSON_RUNTIME="$rt" "$HELPER" render-spec feat-render "repo-${rt}" --role domain-guard --template output)"
+    assert_contains "$(cat "$repo_spec")" "Repo Role: Domain" "${rt}: render-spec resolves .orchestration/roles/"
+  done
+
+  # 5. Verify all 6 canonical report templates exist
   local tpl
   for tpl in red-test-baseline changes test-results review output critic-review; do
     [[ -s "${REPO_ROOT}/skills/orchestration/templates/${tpl}-template.md" ]] || {
@@ -642,6 +833,75 @@ EOF
       exit 1
     }
   done
+}
+
+test_standalone_skill_hooks() {
+  # Verify ship hook standalone detect-provider across hosting providers
+  local ship_hook="${REPO_ROOT}/skills/ship/scripts/pipeline-hook.sh"
+  local adr_hook="${REPO_ROOT}/skills/adr/scripts/pipeline-hook.sh"
+  local ui_hook="${REPO_ROOT}/skills/ui-verify/scripts/pipeline-hook.sh"
+  local rn_hook="${REPO_ROOT}/skills/rn-testing/scripts/pipeline-hook.sh"
+
+  local r_gh="${TMP_ROOT}/hook-gh"
+  local r_gl="${TMP_ROOT}/hook-gl"
+  local r_bb="${TMP_ROOT}/hook-bb"
+  local r_none="${TMP_ROOT}/hook-none"
+  init_sample_repo "$r_gh"
+  init_sample_repo "$r_gl"
+  init_sample_repo "$r_bb"
+  init_sample_repo "$r_none"
+  git -C "$r_gh" remote add origin "https://github.com/org/repo.git"
+  git -C "$r_gl" remote add origin "git@gitlab.com:org/repo.git"
+  git -C "$r_bb" remote add origin "https://bitbucket.org/org/repo.git"
+
+  assert_eq "github" "$(ORCHESTRATION_CONFIG=/nonexistent "$ship_hook" detect-provider "$r_gh")" "ship hook detects GitHub"
+  assert_eq "gitlab" "$(ORCHESTRATION_CONFIG=/nonexistent "$ship_hook" detect-provider "$r_gl")" "ship hook detects GitLab"
+  assert_eq "bitbucket" "$(ORCHESTRATION_CONFIG=/nonexistent "$ship_hook" detect-provider "$r_bb")" "ship hook detects Bitbucket"
+  assert_eq "none" "$(ORCHESTRATION_CONFIG=/nonexistent "$ship_hook" detect-provider "$r_none")" "ship hook detects none without remote"
+
+  # Verify adr hook standalone inventory and spec gate
+  mkdir -p "${r_gh}/docs/adr"
+  echo "# ADR 1" > "${r_gh}/docs/adr/0001-arch.md"
+  git -C "$r_gh" add docs/adr/0001-arch.md
+  git -C "$r_gh" commit -q -m "docs: add adr"
+  assert_contains "$("$adr_hook" inventory "$r_gh")" "0001-arch.md" "adr hook lists ADRs standalone"
+
+  local hp="${TMP_ROOT}/hook-pdir"
+  mkdir -p "${hp}/screenshots"
+  printf -- "- **ADR_REQUIRED:** \`true\`\n- **UI_IMPACT:** \`true\`\n" > "${hp}/spec.md"
+  if "$adr_hook" verify-handoff spec "$hp" "$r_gh" >/dev/null 2>&1; then
+    echo "FAIL: adr hook should fail when ADR_REQUIRED=true and adr-draft.md missing" >&2
+    exit 1
+  fi
+  echo "# Draft" > "${hp}/adr-draft.md"
+  "$adr_hook" verify-handoff spec "$hp" "$r_gh"
+
+  # Verify ui-verify and rn-testing hooks standalone
+  if ORCHESTRATION_CONFIG=/nonexistent "$ui_hook" verify-handoff tester-p2 "$hp" "$r_gh" >/dev/null 2>&1; then
+    echo "FAIL: ui-verify hook should halt when screenshots missing" >&2
+    exit 1
+  fi
+  if ORCHESTRATION_CONFIG=/nonexistent "$rn_hook" verify-handoff tester-p2 "$hp" "$r_gh" >/dev/null 2>&1; then
+    echo "FAIL: rn-testing hook should halt when screenshots missing" >&2
+    exit 1
+  fi
+
+  local ov_cfg="${TMP_ROOT}/hook-ov.json"
+  cat > "$ov_cfg" <<EOF
+{
+  "version": 1,
+  "harness": { "name": "generic", "wakeup_mode": "reactive" },
+  "runtime": { "backend": "orca", "cli_command": "auto" },
+  "profiles": {},
+  "roles": {},
+  "repo_overrides": { "${r_gh}": { "screenshots_required": false } }
+}
+EOF
+  ORCHESTRATION_CONFIG="$ov_cfg" "$ui_hook" verify-handoff tester-p2 "$hp" "$r_gh"
+  ORCHESTRATION_CONFIG="$ov_cfg" "$rn_hook" verify-handoff tester-p2 "$hp" "$r_gh"
+
+  echo '{"dependencies":{"expo":"52.0.0"}}' > "${r_gh}/package.json"
+  assert_contains "$("$rn_hook" inventory "$r_gh")" "React Native / Expo" "rn-testing hook detects Expo standalone"
 }
 
 run_test "init (spaces in path) & git info/exclude" test_init_spaces_and_git_excludes
@@ -655,6 +915,7 @@ run_test "installer modular skills, packs & symlinks" test_installer_modular_ski
 run_test "plugin-aware capability discovery & stale fallback (node + python3)" test_plugin_aware_capability_discovery
 run_test "pluggable workflow packs & drop-in discovery (node + python3)" test_pluggable_workflow_packs
 run_test "render-spec compilation & canonical report templates" test_render_spec_and_templates
+run_test "standalone attached-skill pipeline hooks" test_standalone_skill_hooks
 
 echo ""
 echo "ALL TESTS PASSED (${TESTS_PASSED}/${TESTS_RUN})"

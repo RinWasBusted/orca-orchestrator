@@ -36,6 +36,10 @@ jobs:
           if command -v shellcheck >/dev/null 2>&1; then
             shellcheck -x -S warning \
               skills/orchestration/scripts/pipeline-helper.sh \
+              skills/adr/scripts/pipeline-hook.sh \
+              skills/ui-verify/scripts/pipeline-hook.sh \
+              skills/rn-testing/scripts/pipeline-hook.sh \
+              skills/ship/scripts/pipeline-hook.sh \
               scripts/install.sh \
               scripts/link-skills.sh \
               tests/test-pipeline-helper.sh
