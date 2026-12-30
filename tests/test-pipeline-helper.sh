@@ -419,17 +419,59 @@ EOF
   (
     local CONFIG_MISSING="" WAKEUP_MODE="" MAX_FIX_ROUNDS="" ALLOW_COORDINATOR_HOTFIX=""
     local SDD_CODER_AGENT="" REVIEWER_AGENT="" REVIEWER_MODEL_ARGS="" CAP_ADR="" RUNTIME_ADAPTER_FILE=""
+    local ORCHESTRATOR_AGENT="" ORCHESTRATOR_MODEL_ARGS="" AUTONOMY_PREFIX=""
     eval "$(ORCHESTRATION_CONFIG="$cfg" "$HELPER" config-env)"
     assert_eq "0" "$CONFIG_MISSING" "config-env detects existing config"
     assert_eq "poll" "$WAKEUP_MODE" "config-env loads wakeup_mode"
     assert_eq "3" "$MAX_FIX_ROUNDS" "config-env loads max_fix_rounds"
     assert_eq "true" "$ALLOW_COORDINATOR_HOTFIX" "config-env loads allow_coordinator_hotfix"
+    assert_eq "" "$AUTONOMY_PREFIX" "config-env defaults autonomy_prefix to empty string"
     assert_eq "codex" "$SDD_CODER_AGENT" "config-env loads sdd_coder primary agent"
     assert_eq "claude" "$REVIEWER_AGENT" "config-env loads reviewer primary agent"
     assert_eq "--effort high" "$REVIEWER_MODEL_ARGS" "config-env loads reviewer model args"
+    assert_eq "claude" "$ORCHESTRATOR_AGENT" "orchestrator inherits reviewer primary agent when omitted"
+    assert_eq "--effort high" "$ORCHESTRATOR_MODEL_ARGS" "orchestrator inherits reviewer args when omitted"
     assert_eq "${REPO_ROOT}/skills/adr/SKILL.md" "$CAP_ADR" "config-env resolves CAP_ADR"
     assert_eq "${REPO_ROOT}/skills/orchestration/runtimes/orca.md" "$RUNTIME_ADAPTER_FILE" "config-env exports RUNTIME_ADAPTER_FILE"
   )
+
+  # Verify explicit roles.orchestrator and workflow.autonomy_prefix on both node and python3
+  local meta_cfg="${TMP_ROOT}/meta-config.json"
+  cat > "$meta_cfg" <<EOF
+{
+  "version": 1,
+  "harness": { "name": "generic", "wakeup_mode": "reactive", "adapter": "generic" },
+  "runtime": { "backend": "orca", "cli_command": "auto" },
+  "profiles": {
+    "p_orch": { "agent": "claude", "args": "--effort high" },
+    "p_fb": { "agent": "codex", "args": "" }
+  },
+  "roles": {
+    "orchestrator": { "profile": "p_orch", "fallback": ["p_fb"] },
+    "worker": { "profile": "p_fb", "fallback": [] }
+  },
+  "workflow": {
+    "autonomy_prefix": "/goal"
+  }
+}
+EOF
+  local rt
+  for rt in node python3; do
+    command -v "$rt" >/dev/null 2>&1 || continue
+    (
+      local ORCHESTRATOR_AGENT="" ORCHESTRATOR_MODEL_ARGS="" ORCHESTRATOR_FALLBACK="" AUTONOMY_PREFIX=""
+      eval "$(ORCHESTRATION_CONFIG="$meta_cfg" ORCA_JSON_RUNTIME="$rt" "$HELPER" config-env)"
+      assert_eq "claude" "$ORCHESTRATOR_AGENT" "${rt}: config-env loads explicit orchestrator agent"
+      assert_eq "--effort high" "$ORCHESTRATOR_MODEL_ARGS" "${rt}: config-env loads explicit orchestrator args"
+      assert_eq "p_fb" "$ORCHESTRATOR_FALLBACK" "${rt}: config-env loads explicit orchestrator fallback"
+      assert_eq "/goal" "$AUTONOMY_PREFIX" "${rt}: config-env loads workflow.autonomy_prefix"
+    )
+    (
+      local ORCHESTRATOR_AGENT=""
+      eval "$(ORCHESTRATION_CONFIG="$cfg" ORCA_JSON_RUNTIME="$rt" "$HELPER" config-env)"
+      assert_eq "claude" "$ORCHESTRATOR_AGENT" "${rt}: orchestrator inherits reviewer when omitted"
+    )
+  done
 
   # Test resolve-role tier 1 & tier 2
   (
@@ -461,9 +503,10 @@ EOF
 }
 EOF
   (
-    local SDD_CODER_AGENT="" AGENT=""
+    local SDD_CODER_AGENT="" ORCHESTRATOR_AGENT="" AGENT=""
     eval "$(ORCHESTRATION_CONFIG="$min_cfg" "$HELPER" config-env)"
     assert_eq "claude" "$SDD_CODER_AGENT" "minimal config inherits worker profile for sdd_coder"
+    assert_eq "claude" "$ORCHESTRATOR_AGENT" "minimal config inherits worker profile for orchestrator"
     eval "$(ORCHESTRATION_CONFIG="$min_cfg" "$HELPER" resolve-role sdd_coder)"
     assert_eq "claude" "$AGENT" "resolve-role inherits worker profile when specialized role omitted"
   )
@@ -528,6 +571,7 @@ test_installer_modular_skills() {
     "$INSTALLER" --target claude,codex --symlink >/dev/null
 
   [[ -L "${fake_home}/.claude/skills/orchestration" ]] || { echo "FAIL: claude orchestration symlink missing" >&2; exit 1; }
+  [[ -L "${fake_home}/.claude/skills/meta-orchestration" ]] || { echo "FAIL: claude meta-orchestration symlink missing" >&2; exit 1; }
   [[ -L "${fake_home}/.claude/skills/setup" ]] || { echo "FAIL: claude setup symlink missing" >&2; exit 1; }
   [[ -L "${fake_home}/.claude/skills/adr" ]] || { echo "FAIL: claude adr symlink missing" >&2; exit 1; }
   [[ -L "${fake_home}/.claude/skills/ui-verify" ]] || { echo "FAIL: claude ui-verify symlink missing" >&2; exit 1; }
@@ -540,13 +584,15 @@ test_installer_modular_skills() {
     HOME="$fake_home" "$INSTALLER" --local --target universal --orchestration-only >/dev/null
   )
   [[ -f "${fake_proj}/.agents/skills/orchestration/SKILL.md" ]] || { echo "FAIL: local orchestration install missing" >&2; exit 1; }
+  [[ ! -e "${fake_proj}/.agents/skills/meta-orchestration" ]] || { echo "FAIL: --orchestration-only should skip meta-orchestration" >&2; exit 1; }
   [[ ! -e "${fake_proj}/.agents/skills/setup" ]] || { echo "FAIL: --orchestration-only should skip setup" >&2; exit 1; }
 
-  # Verify --packs core installs only orchestration + setup
+  # Verify --packs core installs orchestration + meta-orchestration + setup
   local pack_home="${TMP_ROOT}/pack-home"
   mkdir -p "$pack_home"
   HOME="$pack_home" "$INSTALLER" --target universal --packs core >/dev/null
   [[ -f "${pack_home}/.agents/skills/orchestration/SKILL.md" ]] || { echo "FAIL: --packs core missing orchestration" >&2; exit 1; }
+  [[ -f "${pack_home}/.agents/skills/meta-orchestration/SKILL.md" ]] || { echo "FAIL: --packs core missing meta-orchestration" >&2; exit 1; }
   [[ -f "${pack_home}/.agents/skills/setup/SKILL.md" ]] || { echo "FAIL: --packs core missing setup" >&2; exit 1; }
   [[ ! -e "${pack_home}/.agents/skills/adr" ]] || { echo "FAIL: --packs core should not install engineering pack" >&2; exit 1; }
   [[ ! -e "${pack_home}/.agents/skills/ui-verify" ]] || { echo "FAIL: --packs core should not install ui pack" >&2; exit 1; }

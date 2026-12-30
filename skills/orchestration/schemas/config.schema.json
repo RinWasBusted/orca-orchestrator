@@ -92,7 +92,7 @@
     },
     "roles": {
       "type": "object",
-      "description": "Maps logical orchestration roles to primary profile and ordered quota fallback profiles.",
+      "description": "Maps logical orchestration roles (including optional 'orchestrator' used by meta-orchestration, inheriting reviewer -> worker when omitted) to primary profile and ordered quota fallback profiles.",
       "additionalProperties": {
         "type": "object",
         "required": ["profile"],
@@ -139,6 +139,11 @@
         "allow_coordinator_hotfix": {
           "type": "boolean",
           "default": false
+        },
+        "autonomy_prefix": {
+          "type": "string",
+          "default": "",
+          "description": "Optional host autonomy directive or slash-command prefix (e.g. '/goal') passed to autonomous Phase Orchestrators and inner workers."
         },
         "strict_evidence": {
           "type": "boolean",

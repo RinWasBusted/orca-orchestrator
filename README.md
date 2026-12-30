@@ -156,6 +156,7 @@ Verify your config, Git, Orca binary, configured worker CLIs, and capability ski
 | Skill | Role | Highlights | Entry Point |
 | :--- | :--- | :--- | :--- |
 | **`orchestration`** *(Core)* | Multi-Agent Coordinator & Workflow Router | Pure coordination: `SDD_ENGINEERING`, `PARALLEL_FANOUT`, `PRODUCE_AND_VERIFY`, `CUSTOM_DAG`, harness adapters, `pipeline-helper.sh` | [skills/orchestration/SKILL.md](./skills/orchestration/SKILL.md) |
+| **`meta-orchestration`** *(Core)* | 2-Tier Program Coordinator | Sequences multi-phase epics across autonomous Phase Orchestrators on isolated child worktrees, `--no-ff` merges, immediate cleanup, and quota-safe recovery | [skills/meta-orchestration/SKILL.md](./skills/meta-orchestration/SKILL.md) |
 | **`setup`** *(Standalone)* | Environment Analyzer, Onboarding & Doctor | Secret-safe machine probe, generates & validates `~/.config/orchestration/config.json` | [skills/setup/SKILL.md](./skills/setup/SKILL.md) |
 | **`adr`** *(Standalone)* | Architecture Decision Record Lifecycle | Auto-detects ADR dirs (`docs/adr/`, `adr/`, `docs/architecture/decisions/`), drafts, accepts, supersedes, and audits ADRs | [skills/adr/SKILL.md](./skills/adr/SKILL.md) |
 | **`ui-verify`** *(Standalone)* | Portable UI/UX & E2E Visual Guardrails | Shift-left checklist, DOM geometry overflow/image checks, multi-viewport 5-point visual rubric with text-only fallback | [skills/ui-verify/SKILL.md](./skills/ui-verify/SKILL.md) |

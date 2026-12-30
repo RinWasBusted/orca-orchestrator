@@ -73,3 +73,5 @@ In any target project, invoke the `orchestration` skill with a multi-step engine
 - Parallel codebase/security audit (`PARALLEL_FANOUT`)
 - Technical RFC / migration script (`PRODUCE_AND_VERIFY`)
 - Multi-stage task dependency graph (`CUSTOM_DAG`)
+
+For large multi-domain epics spanning 3+ sequential phases, invoke `meta-orchestration` to dispatch autonomous Phase Orchestrators across isolated child worktrees.

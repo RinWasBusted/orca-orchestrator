@@ -9,7 +9,7 @@
     {
       "name": "orca-orchestrator",
       "source": "./",
-      "description": "Modular, config-driven multi-agent and multi-harness workflow & coordination framework (currently backed by Orca) with standalone setup, adr, ui-verify, ship, pr-review, and rn-testing skills.",
+      "description": "Modular, config-driven multi-agent and multi-harness workflow & coordination framework (currently backed by Orca) with standalone meta-orchestration, setup, adr, ui-verify, ship, pr-review, and rn-testing skills.",
       "category": "engineering",
       "keywords": [
         "orchestration",

@@ -269,6 +269,7 @@ const ROLE_FALLBACK_PARENT = {
   tester_red: "tester",
   tester: "worker",
   reviewer: "worker",
+  orchestrator: "reviewer",
   fast_worker: "worker",
 };
 
@@ -542,6 +543,7 @@ if (mode === "dump-flat") {
   out.GATE_1_DEFAULT = String(getPath(cfg, "workflow.gates.gate1", "require_approval"));
   out.GATE_2_DEFAULT = String(getPath(cfg, "workflow.gates.gate2", "require_approval"));
   out.ALLOW_COORDINATOR_HOTFIX = getPath(cfg, "workflow.allow_coordinator_hotfix", false) ? "true" : "false";
+  out.AUTONOMY_PREFIX = String(getPath(cfg, "workflow.autonomy_prefix", ""));
   out.STRICT_EVIDENCE = getPath(cfg, "workflow.strict_evidence", true) ? "true" : "false";
   out.PR_PROVIDER = String(getPath(cfg, "git.pr_provider", "auto"));
   out.AUTO_COMMIT = getPath(cfg, "git.auto_commit", true) ? "true" : "false";
@@ -556,6 +558,7 @@ if (mode === "dump-flat") {
     TESTER_RED: "tester_red",
     TESTER: "tester",
     REVIEWER: "reviewer",
+    ORCHESTRATOR: "orchestrator",
   };
   for (const [envPrefix, roleKey] of Object.entries(roleMap)) {
     const r = resolveRoleObj(roleKey);
@@ -829,6 +832,7 @@ ROLE_FALLBACK_PARENT = {
     "tester_red": "tester",
     "tester": "worker",
     "reviewer": "worker",
+    "orchestrator": "reviewer",
     "fast_worker": "worker",
 }
 
@@ -1048,6 +1052,7 @@ elif mode == "dump-flat":
         "GATE_1_DEFAULT": str(get_path(cfg, "workflow.gates.gate1", "require_approval")),
         "GATE_2_DEFAULT": str(get_path(cfg, "workflow.gates.gate2", "require_approval")),
         "ALLOW_COORDINATOR_HOTFIX": "true" if get_path(cfg, "workflow.allow_coordinator_hotfix", False) else "false",
+        "AUTONOMY_PREFIX": str(get_path(cfg, "workflow.autonomy_prefix", "")),
         "STRICT_EVIDENCE": "true" if get_path(cfg, "workflow.strict_evidence", True) else "false",
         "PR_PROVIDER": str(get_path(cfg, "git.pr_provider", "auto")),
         "AUTO_COMMIT": "true" if get_path(cfg, "git.auto_commit", True) else "false",
@@ -1056,7 +1061,8 @@ elif mode == "dump-flat":
     profiles = get_path(cfg, "profiles", {})
     role_map = {
         "WORKER": "worker", "FAST_WORKER": "fast_worker", "CODER": "coder",
-        "SDD_CODER": "sdd_coder", "TESTER_RED": "tester_red", "TESTER": "tester", "REVIEWER": "reviewer"
+        "SDD_CODER": "sdd_coder", "TESTER_RED": "tester_red", "TESTER": "tester", "REVIEWER": "reviewer",
+        "ORCHESTRATOR": "orchestrator",
     }
     for prefix, rkey in role_map.items():
         r = resolve_role_obj(rkey)

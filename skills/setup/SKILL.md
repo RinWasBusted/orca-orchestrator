@@ -57,6 +57,7 @@ Present a brief summary of what was detected (OS, runtime CLI, installed agent C
 1. **Active Subscriptions, Role Profiles & Quota Fallback:**
    - Having a CLI installed does not guarantee active quota.
    - Propose a concrete `profiles` + `roles` mapping using **only** the CLIs detected on the machine (for example, if only `claude` is installed, map all roles to `claude` with empty fallback; if multiple CLIs are installed, propose primary + fallback order) and ask the user to confirm or specify custom `--model` / `--effort` flags.
+   - Optionally configure `roles.orchestrator` (used by `meta-orchestration` for Phase Orchestrators; inherits `reviewer -> worker` when omitted) and `workflow.autonomy_prefix` (for example, `/goal` on harnesses supporting autonomous goal directives).
 2. **Autonomy & Budget Preset:**
    - **Strict SDD (Recommended for production repos):** `default_sdd_mode: FULL_SDD`, `max_fix_rounds: 2`, Gate 1 & Gate 2 `require_approval`, `allow_coordinator_hotfix: false`.
    - **Balanced:** `default_sdd_mode: FAST_DELIVERY`, `max_fix_rounds: 2`, Gate 1 `auto_if_no_open_questions`, Gate 2 `require_approval`.

@@ -22,7 +22,7 @@ Options:
   --target <list>        Comma-separated targets: auto, universal, claude, codex, antigravity, cursor, opencode, all
                          (default: auto - installs to universal ~/.agents/skills plus detected agents)
   --packs <list>         Comma-separated modular packs: all, core, engineering, ui (default: all)
-                           core:        orchestration, setup
+                           core:        orchestration, meta-orchestration, setup
                            engineering: adr, ship, pr-review
                            ui:          ui-verify, rn-testing
   --local                Install into the current working directory instead of \$HOME
@@ -187,7 +187,7 @@ resolve_pack_skills() {
     [[ -n "$pack" ]] || continue
     local -a pack_skills=()
     case "$pack" in
-      core)        pack_skills=(orchestration setup) ;;
+      core)        pack_skills=(orchestration meta-orchestration setup) ;;
       engineering) pack_skills=(adr ship pr-review) ;;
       ui)          pack_skills=(ui-verify rn-testing) ;;
       *)

@@ -23,6 +23,7 @@ Before launching workers, verify that at least **one** criterion holds:
 3. **Independent Verification or Worktree Isolation:** The task requires separated roles (such as SDD `Tester -> Coder -> Reviewer` or `Executor -> Critic`), isolated Git worktrees, or multi-agent routing.
 
 If a task touches 1 to 2 files or finishes cleanly in a single session, execute it directly or use a single lightweight subagent instead of spinning up an orchestration run.
+- **Multi-Phase Escalation:** If a request spans multiple coupled domains or 3+ sequential phases that exceed a single orchestrator session's context window (such as an end-to-end refactor, schema-to-UI epic, or multi-item audit report), hand off sequencing and phase isolation to [meta-orchestration](../meta-orchestration/SKILL.md).
 
 ---
 
